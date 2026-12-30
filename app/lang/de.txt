@@ -1,3 +1,6 @@
+Play = Abspielen
+To {} = Zu {}
+Sign out = Abmelden
 Liked Songs = Lieblingssongs
 Playlist = Playlist
 Album = Album

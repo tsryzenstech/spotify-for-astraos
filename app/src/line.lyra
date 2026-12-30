@@ -5,6 +5,7 @@ var asks = [:]
 var nth = 0
 var leaving = false
 var falls = []
+var spared = false
 state broken = ""
 state phase = "start"      // start, pair, in
 state pair = none          // the address and the code to sign in with
@@ -14,6 +15,8 @@ save me_ = [rate: 320, side: true, wide: true, sort: "all"]
 func begin_() {
     app.program("go-librespot"); let p = app.program("engine.py"); let g = app.program("go-librespot")
     if p == none or g == none { broken = "This app does not run on this kind of computer"; return }
+    // (up to astraOS 27.1.2 "Now playing" writes over the first three functions that an app has given away: these are for it)
+    if not spared { spared = true; for i in 0..2 { try process.start(["true"], onEnd: { c in none }) { s in none } } }
     try { engine = process.start(["python3", p, g, str(me_.rate)], onEnd: { c in ended() }) { s in hear(s) } } catch e { broken = str(e) }
 }
 func ended() {

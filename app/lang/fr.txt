@@ -1,3 +1,6 @@
+Play = Lire
+To {} = Voir {}
+Sign out = Se déconnecter
 Liked Songs = Titres likés
 Playlist = Playlist
 Album = Album

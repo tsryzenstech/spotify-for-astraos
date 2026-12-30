@@ -1,3 +1,6 @@
+Play = Tocar
+To {} = Ir para {}
+Sign out = Sair
 Liked Songs = Músicas curtidas
 Playlist = Playlist
 Album = Álbum
