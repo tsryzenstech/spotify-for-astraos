@@ -6,7 +6,7 @@
 go-librespot listens only on this computer, at a port that is another one every time. What it needs to sign in
 again is in a folder that only the person can read. No password comes by here.
 """
-import base64, json, os, re, secrets, signal, socket, struct, subprocess, sys, threading, time
+import base64, html, json, os, platform, re, secrets, signal, socket, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -148,8 +148,70 @@ def about(uri):
     return {"uri": uri, "name": j.get("title") or "", "pic": j.get("thumbnail_url") or ""}
 
 
+def person(name):
+    """What a person is called and looks like: the page of the profile, which Spotify shows to everybody, says it."""
+    r = urllib.request.Request("https://open.spotify.com/user/" + urllib.parse.quote(name, safe=""), headers={"User-Agent": "astraOS/27"})
+    try:
+        with urllib.request.urlopen(r, timeout=15) as a: t = a.read(400000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404: return {"name": "", "pic": ""}
+        raise
+    g = dict(re.findall(r'<meta property="og:(title|image|type)" content="([^"]*)"', t))
+    if g.get("type") != "profile": return {"name": "", "pic": ""}
+    i = html.unescape(g.get("image", "")); return {"name": html.unescape(g.get("title", "")), "pic": i if i.startswith("https://i.scdn.co/image/") else ""}
+
+
+def faces(uri):
+    """The cover of a playlist that has none of its own: the one Spotify makes for it, or, for a playlist that only
+    its owner sees, the covers of its first albums."""
+    try:
+        p = about(uri)["pic"]
+        if p: return [p]
+    except (Wrong, OSError, ValueError): pass
+    l = []
+    for i in range(10):
+        r = player.ask("GET", "/context/tracks", {"uri": uri}) or {}; l = []
+        for x in (r.get("tracks") or [])[:40]:
+            c = (x.get("track") or {}).get("album_cover_url")
+            if c and c not in l: l.append(c)
+        if r.get("ready") and (len(l) >= 4 or r.get("cached", 0) >= min(40, r.get("length", 0))): break
+        time.sleep(0.5 + i * 0.2)
+    return l[:4] if len(l) >= 4 else l[:1]
+
+
+class Theirs:
+    """Spotify's own web player, in the Firefox of astraOS: seen while one signs in there, unseen afterwards. It is one
+    more device of the account, and it alone deals with the protection of the music."""
+    def __init__(self): self.p, self.seen = None, False
+
+    def begin(self, seen, folder, name, lang):
+        if self.p and self.p.poll() is None and self.seen == seen: return True
+        self.end(); e = dict(os.environ, DRESS_UNSEEN="" if seen else "1")
+        if not seen: e["MOZ_HEADLESS"] = "1"
+        self.seen = seen; p = self.p = subprocess.Popen(["sh", os.path.join(HERE, "web"), folder, "spotify-for-astraos", name, lang, os.environ.get("DRESS_TRY") or "https://open.spotify.com/"], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self.wait, args=(p,), daemon=True).start(); return True
+
+    def wait(self, p):
+        c = p.wait()
+        if self.p is p: self.p = None; say(on="theirs", **{"is": {"at": "gone", "code": c, "seen": self.seen}})
+
+    def end(self):
+        p, self.p = self.p, None
+        if p and p.poll() is None:
+            p.terminate()
+            try: p.wait(8)
+            except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+
+theirs = Theirs()
+
+
 def do(m):
     w = m.get("do")
+    if w == "person": return person(m["u"])
+    if w == "faces": return faces(m["u"])
+    if w == "theirs": return theirs.begin(bool(m.get("seen")), m["folder"], m["name"], m["lang"]) if m.get("on") else theirs.end()
+    if w == "can": return {"theirs": bool(os.environ.get("DRESS_TRY")) or platform.machine() in ("x86_64", "amd64") and os.path.exists("/usr/lib/firefox-esr/firefox-esr"), "arm": platform.machine() in ("aarch64", "arm64")}
     if w == "get": return player.ask("GET", m["p"], m.get("q"))
     if w == "post": return player.ask("POST", m["p"], None, m.get("b"))
     if w == "tint": return tint(m["u"])
@@ -171,7 +233,7 @@ def one(m):
 
 
 def leave(*_):
-    player.leaving = True; player.end(); os._exit(0)
+    player.leaving = True; theirs.end(); player.end(); os._exit(0)
 
 
 signal.signal(signal.SIGTERM, leave); signal.signal(signal.SIGINT, leave)

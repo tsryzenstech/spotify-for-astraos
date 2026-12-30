@@ -1,7 +1,7 @@
 {
   "id": "spotify-for-astraos",
   "name": "Spotify (for astraOS)",
-  "version": "2.0",
+  "version": "2.1",
   "author": "ryzen's tech!",
   "about": "Spotify on astraOS, drawn anew with Bubble Motion: your library, playlists, search, queue and devices. Needs Premium. Unofficial app, not affiliated with Spotify AB. Made with go-librespot.",
   "icon": "icon.png",

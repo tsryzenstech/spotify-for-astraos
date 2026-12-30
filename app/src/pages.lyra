@@ -29,7 +29,7 @@ func each_(l, f) { let w = [n: 0]; for e in l { let x = e; spawn { try f(x); w.n
 /// What the person has kept.
 func shelf_(force = false) {
     if not force and now() - shelfAt < 60 { return }; shelfAt = now()
-    each_([{ let x = get_("/library/playlists", [limit: 500]); lists = x?.items ?? [] }, { let x = get_("/library/albums", [limit: 500]); discs = x?.items ?? [] }, { let x = get_("/library/artists", [limit: 500]); people = x?.items ?? [] }], { f in f() })
+    each_([{ let x = get_("/library/playlists", [limit: 500]); lists = x?.items ?? []; for o in lists.map({ it.owner_username ?? "" }).unique().take(40) { person_(o) } }, { let x = get_("/library/albums", [limit: 500]); discs = x?.items ?? [] }, { let x = get_("/library/artists", [limit: 500]); people = x?.items ?? [] }], { f in f() })
     if here().kind == "home" { load_(here()) }
 }
 func mine_() { return lists.filter({ it.can_edit == true }) }
@@ -48,7 +48,7 @@ func load_(p) { try {
         let out = []; for n in w { let r = try get_("/search/playlists", [q: n, limit: 12]); let x = (r?.items ?? []).filter({ it != none }); if x.count > 2 { out.add([n, x]); more1 = out.copy() } }
     }
     else if p.kind == "find" { find_(p) }
-    else if p.kind == "list" { spawn { if (p.pic ?? "") != "" { p.shade = tint_(p.pic); trail = trail } }; if p.name == "" or p.name == none { spawn { let a = try ask_(["do": "about", "u": p.uri]); if a != none { p.name = a.name; p.pic = a.pic; p.shade = tint_(a.pic); trail = trail } } }; tracks_(p) }
+    else if p.kind == "list" { spawn { if (p.pic ?? "") != "" { p.shade = tint_(p.pic); trail = trail } else if kind_(p.uri) == "playlist" { want_(p.uri); let i = 0; while face_(p).empty and i < 40 { sleep(0.5); i += 1 }; if not face_(p).empty { p.shade = tint_(face_(p).first); trail = trail } } }; if p.name == "" or p.name == none { spawn { let a = try ask_(["do": "about", "u": p.uri]); if a != none { p.name = a.name; p.pic = a.pic; p.shade = tint_(a.pic); trail = trail } } }; tracks_(p) }
     else if p.kind == "artist" { artist_(p) }
 } catch e { p.wrong = str(e); trail = trail } }
 

@@ -11,8 +11,10 @@ state phase = "start"      // start, pair, in
 state pair = none          // the address and the code to sign in with
 state user = ""
 save me_ = [rate: 320, side: true, wide: true, sort: "all"]
+save by = ""               // who makes the sound: "" is go-librespot, "theirs" is Spotify's own player, unseen
 
 func begin_() {
+    for f in ["dress.cfg", "policies.json", "window.css", "page.css", "DressChild.sys.mjs", "info.html", "info.js", "icon.png", "web"] { app.program(f) }
     app.program("go-librespot"); let p = app.program("engine.py"); let g = app.program("go-librespot")
     if p == none or g == none { broken = "This app does not run on this kind of computer"; return }
     // (up to astraOS 27.1.2 "Now playing" writes over the first three functions that an app has given away: these are for it)
@@ -41,7 +43,7 @@ func get_(p, q = [:]) { return ask_(["do": "get", "p": p, "q": q]) }
 func post_(p, b = [:]) { return ask_(["do": "post", "p": p, "b": b]) }
 /// To do something without waiting for it; what goes wrong is said below.
 func do_(p, b = [:]) { spawn { try { post_(p, b) } catch e { hint_(str(e), "warning.fill", true) } } }
-let FAULTS = [["403", "Spotify does not allow that"], ["429", "Spotify asks to wait a little"], ["502", "Spotify refused this"], ["409", "It has changed in the meantime. Try again"], ["timed out", "Spotify does not answer"], ["getaddrinfo", "There is no way to the internet"], ["Connection refused", "Spotify cannot be reached"], ["not running", "Spotify cannot be reached"]]
+let FAULTS = [["404", "This device is not there any more"], ["403", "Spotify does not allow that"], ["429", "Spotify asks to wait a little"], ["502", "Spotify refused this"], ["409", "It has changed in the meantime. Try again"], ["timed out", "Spotify does not answer"], ["getaddrinfo", "There is no way to the internet"], ["Connection refused", "Spotify cannot be reached"], ["not running", "Spotify cannot be reached"]]
 func plain(s) { for f in FAULTS { if s.has(f[0]) { return t(f[1]) } }; return s }
 
 // What plays
@@ -70,13 +72,43 @@ func long_(s) { return (s?.duration ?? 0) / 1000 }
 func active_() { return devs.find({ it.is_active == true }) }
 func away_() { let d = active_(); return d != none and d.is_self != true ? d : none }
 
+// Spotify's own player: its web player, in the Firefox of astraOS, unseen in the background. Spotify gives other players
+// the keys of its songs for fewer and fewer accounts; this one gets them, and it is steered from here like any device.
+state can = [:]
+state run_ = ""            // how it runs: "", "seen" or "unseen"
+var wish = none            // what is to be played as soon as it is there
+func web_dev() { let l = devs.filter({ it.is_self != true and it.is_offline != true and it.name.lower().has("web player") }); return l.find({ it.name.has("Firefox") }) ?? l.first }
+func theirs_(seen) { run_ = seen ? "seen" : "unseen"; ask_(["do": "theirs", "on": true, "seen": seen, "folder": files.path("app:x").folder, "name": app.name, "lang": app.lang]) }
+/// Waits until it is among the devices.
+func there_(s) { let n = now(); while now() - n < s { devices_(); let d = web_dev(); if d != none { return d }; sleep(1.5) }; return none }
+/// The person signs in there once, in a window that can be seen; then it goes on without one.
+func sign_() { form = [k: "sign"]; spawn { try { theirs_(true); let d = there_(600); if d == none or form?.k != "sign" { return }; form = [k: "sign", done: true]; by = "theirs"; sleep(2.5); theirs_(false); sleep(4); let x = there_(40); form = none; if x == none { hint_("Spotify’s player does not answer", "warning.fill", true); return }; hint_("Spotify’s player is ready", "check-circle.fill"); if wish != none { let w = wish; wish = none; on_(x, w) } } catch e { form = none; hint_(str(e), "warning.fill", true) } } }
+func on_(d, b) { let q = [device_id: d.id, endpoint: "play", uri: b.uri]; if b.skip_to_uri != none { q["skip_to_uri"] = b.skip_to_uri }; post_("/connect/command", q); sleep(1.2); loads = false; devices_() }
+func by_(w) { by = w; if w == "theirs" { let d = web_dev(); if d == none { sign_() } } else { spawn { try ask_(["do": "theirs", "on": false]); run_ = ""; let d = devs.find({ it.is_self == true }); if d != none and away_() != none { to_(d) } } } }
+/// Whether what plays there is shown as if it played here.
+func mineToo() { let a = away_(); return a != none and by == "theirs" and a.id == web_dev()?.id }
+
+// What people are called, and how they look
+save persons = [:]         // id -> [name, picture, when]
+func person_(id) { let o = persons[id]; if id == "" or id == "spotify" or o != none and now() - o[2] < 604800 { return }; persons[id] = [o?.first ?? "", o == none ? "" : o[1], now()]; spawn { let r = try ask_(["do": "person", "u": id]); if r != none { persons[id] = [r.name, r.pic, now()]; persons = persons } } }
+func called(id) { return id == "spotify" ? "Spotify" : (persons[id]?.first ?? "") != "" ? persons[id].first : id }
+func looks(id) { let o = persons[id]; return o == none ? "" : o[1] }
+
+// The covers of playlists that have none of their own: Spotify's apps make them from the covers of the songs
+save faces = [:]           // address -> [pictures, when]
+var askFor = []
+var asking = 0
+func face_(e) { let o = faces[e.uri]; return o == none ? [] : o[0] }
+func want_(u) { let o = faces[u]; if o != none and now() - o[1] < (o[0].empty ? 3600 : 259200) or askFor.has(u) { return }; askFor.add(u); if asking < 2 { asking += 1; spawn { while not askFor.empty and phase == "in" { let x = askFor.shift(); let r = try ask_(["do": "faces", "u": x]); faces[x] = [r ?? [], now()]; faces = faces; sleep(0.1) }; asking -= 1 } } }
+
 func heard(k, v) {
     if k == "state" {
         if v.at == "pair" { pair = v; phase = "pair" }
-        else if v.at == "in" { let new_ = phase != "in"; user = v.who; phase = "in"; pair = none; broken = ""; take_(v.status); if new_ { spawn { shelf_(true) }; spawn { devices_() } } }
+        else if v.at == "in" { let new_ = phase != "in"; user = v.who; phase = "in"; pair = none; broken = ""; take_(v.status); if new_ { spawn { shelf_(true) }; spawn { devices_() }; spawn { can = try ask_(["do": "can"]) ?? [:] }; person_(user); if by == "theirs" { spawn { sleep(1); try theirs_(false) } } } }
         else if v.at == "wait" and phase != "in" { phase = "start" }
     }
     else if k == "broken" { broken = v }
+    else if k == "theirs" { run_ = ""; if form?.k == "sign" { form = none; wish = none; if v.code == 40 { hint_("Firefox, which this needs, is not on this computer", "warning.fill", true) } } else if v.seen == true and by == "theirs" { spawn { try theirs_(false) } } }
     else if k == "again" { if phase == "in" { spawn { let s = try get_("/status"); if s != none { take_(s) } } } }
     else if k == "metadata" { song = v; base_ = (v.position ?? 0) / 1000; since = now(); loads = false; if (v.context_uri ?? "") != "" { from_ = v.context_uri }; new_song() }
     else if k == "will_play" { loads = true }
@@ -92,9 +124,9 @@ func heard(k, v) {
     else if k == "queue" { spawn { row_() } }
     else if k == "cluster" { devs = v?.devices ?? devs; far_(v) }
     else if k == "active" or k == "inactive" { if k == "inactive" { base_ = pos_(); plays = false; app.live(none) }; spawn { devices_() } }
-    else if k == "playback_error" { loads = false; hint_(v.unplayable == true ? t("“{}” cannot be played here", song?.name ?? "") : wrongPlay(v), "warning.fill", true) }
+    else if k == "playback_error" { loads = false; if (v.message ?? "").has("aes key") { if by == "" and form == none { form = [k: "how"] } else { hint_("Spotify does not hand out this song", "warning.fill", true) } } else { hint_(wrongPlay(v), "warning.fill", true) } }
 }
-func wrongPlay(v) { return v.kind == "network" or v.kind == "timeout" ? t("Spotify does not answer") : v.kind == "rate_limited" ? t("Spotify asks to wait a little") : v.kind == "restricted" ? t("This is not available with your account or in your country") : t("It could not be played: {}", v.message ?? "") }
+func wrongPlay(v) { return v.kind == "network" or v.kind == "timeout" ? t("Spotify does not answer") : v.kind == "rate_limited" ? t("Spotify asks to wait a little") : v.kind == "restricted" ? t("This is not available with your account or in your country") : v.kind == "unsupported" ? t("This cannot be played here") : t("It could not be played: {}", v.message ?? "") }
 func take_(s) {
     if s == none { return }
     song = s.track; plays = s.track != none and s.paused != true and s.stopped != true; loads = s.buffering == true; base_ = (s.track?.position ?? 0) / 1000; since = now()
@@ -108,10 +140,11 @@ func new_song() {
     spawn { if s.uri.starts("spotify:track:") { let r = try get_("/library/liked", [uris: s.uri]); if song?.uri == s.uri { good = r?.items?.first?.liked == true } } else { good = false } }
     spawn { row_() }
 }
-func live_() { if song == none { app.live(none); return }; app.live("music", song.name, names_(song), image: cover_(song.album_cover_url, 300), on: plays, at: pos_(), of: long_(song), onToggle: { toggle_() }, onNext: { skip_(1) }, onBack: { skip_(-1) }) }
+func live_() { if far != none { if mineToo() { app.live("music", far.track_name, far.artist_name, image: far.pic, on: far.paused != true, at: (far.position ?? 0) / 1000, of: (far.duration ?? 0) / 1000, onToggle: { toggle_() }, onNext: { skip_(1) }, onBack: { skip_(-1) }) } else { app.live(none) }; return }; if song == none { app.live(none); return }; app.live("music", song.name, names_(song), image: cover_(song.album_cover_url, 300), on: plays, at: pos_(), of: long_(song), onToggle: { toggle_() }, onNext: { skip_(1) }, onBack: { skip_(-1) }) }
 func row_() { let r = try get_("/player/queue"); next_ = (r?.next_tracks ?? []).filter({ it.track != none }).take(60) }
 func devices_() { let r = try get_("/connect/devices"); if r != none { devs = r.devices ?? []; far_(r) } }
-func far_(r) { let a = away_(); far = a == none ? none : r?.now_playing }
+func far_(r) { let a = away_(); far = a == none ? none : r?.now_playing; if far == none { return }; if far.paused != true { loads = false }; if mineToo() and (far.context_uri ?? "") != "" { from_ = far.context_uri }; let u = far.track_uri; far.pic = farPics[u] ?? ""; if farPics[u] == none and u.starts("spotify:track:") or farPics[u] == none and u.starts("spotify:episode:") { farPics[u] = ""; spawn { let r = try ask_(["do": "about", "u": u]); if r != none { farPics[u] = r.pic; if far?.track_uri == u { far.pic = r.pic; far = far; live_() } } } }; live_() }
+var farPics = [:]
 func tint_(u) { if u == "" { return "3a3a3a" }; let c = tints[u]; if c != none { return c }; let r = try ask_(["do": "tint", "u": cover_(u, 64)]); if r == none { return "3a3a3a" }; tints[u] = r; return r }
 /// The pictures are there in three sizes: the address says which.
 func cover_(u, z) { let p = u ?? ""; let k = z <= 64 ? "ab67616d00004851" : z <= 300 ? "ab67616d00001e02" : "ab67616d0000b273"; for x in ["ab67616d00004851", "ab67616d00001e02", "ab67616d0000b273"] { if p.has(x) { return p.replace(x, k) } }; return p }
@@ -121,15 +154,16 @@ func names_(s) { return (s?.artist_names ?? []).join(", ") }
 func play_(ctx, name = "", at = "", mix = none) {
     from_ = ctx; fromName = name; loads = true; let b = [uri: ctx]; if at != "" and at != ctx { b["skip_to_uri"] = at }
     been_(ctx, name)
-    spawn { try { if mix != none and mix != mixed { mixed = mix; post_("/player/shuffle_context", [shuffle_context: mix]) }; post_("/player/play", b) } catch e { loads = false; hint_(str(e), "warning.fill", true) } }
+    spawn { try { if by == "theirs" or away_() != none { let d = by == "theirs" and (away_() == none or mineToo()) ? web_dev() : away_(); if d == none { theirs_(false); d = there_(30) }; if d == none { loads = false; wish = b; sign_(); return }; on_(d, b); return }
+        wish = b; if mix != none and mix != mixed { mixed = mix; post_("/player/shuffle_context", [shuffle_context: mix]) }; post_("/player/play", b) } catch e { loads = false; hint_(str(e), "warning.fill", true) } }
 }
 func toggle_() {
-    let a = away_(); if a != none { let on = far?.paused != true; if far != none { far.paused = on; far = far }; do_("/connect/command", [device_id: a.id, endpoint: on ? "pause" : "resume"]); return }
+    let a = away_(); if a != none { let on = far?.paused != true; if far != none { far.paused = on; far = far; live_() }; do_("/connect/command", [device_id: a.id, endpoint: on ? "pause" : "resume"]); return }
     if song == none { return }
     base_ = pos_(); since = now(); plays = not plays; live_(); do_(plays ? "/player/resume" : "/player/pause")
 }
 func skip_(d) { let a = away_(); if a != none { do_("/connect/command", [device_id: a.id, endpoint: d > 0 ? "skip_next" : "skip_prev"]); return }; do_(d > 0 ? "/player/next" : "/player/prev") }
-func seek_(s) { base_ = max(0, s); since = now(); do_("/player/seek", [position: round(base_ * 1000), relative: false]) }
+func seek_(s) { let a = away_(); if a != none { if far != none { far.position = round(max(0, s) * 1000); far = far; live_() }; do_("/connect/command", [device_id: a.id, endpoint: "seek_to", position: round(max(0, s) * 1000)]); return }; base_ = max(0, s); since = now(); do_("/player/seek", [position: round(base_ * 1000), relative: false]) }
 func loud_(v) { loud = round(v); hushed = now(); let a = away_(); let n = loud; spawn { sleep(0.12); if loud == n { hushed = now(); if a != none { try post_("/connect/command", [device_id: a.id, endpoint: "set_volume", volume: round(n * 655.35)]) } else { try post_("/player/volume", [volume: n, relative: false]) } } } }
 func mix_() { mixed = not mixed; do_("/player/shuffle_context", [shuffle_context: mixed]) }
 func again_() { let n = again == "no" ? "all" : again == "all" ? "one" : "no"; let was = again; again = n; spawn { if was == "one" or n == "one" { try post_("/player/repeat_track", [repeat_track: n == "one"]) }; if was == "all" or n == "all" { try post_("/player/repeat_context", [repeat_context: n == "all"]) }; again = n } }

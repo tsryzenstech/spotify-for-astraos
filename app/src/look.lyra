@@ -23,13 +23,15 @@ component cover__(u, z, r = 6, sym = "music-note", who = false) { stack {
     if (u ?? "") != "" { photo(cover_(u, z * 1.6)).fill().id(u).enter(.fade) }
 }.size(z, z).round(who ? z / 2 : r).clip() }
 component likedPic(z, r = 6) { stack { symbol("heart.fill", z * 0.44).color(WHITE) }.size(z, z).round(r).background(gradient(#450af5, #c4efd9, kind: "slant")).clip() }
-component pic_(e, z, r = 6) { if e.uri == LIKED { likedPic(z, r) } else { let k = kind_(e.uri); cover__(e.pic ?? e.image_url ?? "", z, r, sym: k == "artist" ? "microphone-stage" : k == "playlist" ? "playlist" : k == "show" ? "broadcast" : "vinyl-record", who: k == "artist") } }
+/// Four covers in one, as Spotify's apps draw a playlist without a picture of its own.
+component four_(l, z, r = 6) { let h = z / 2; column(gap: 0) { row(gap: 0) { photo(cover_(l[0], h * 1.6)).size(h, h); photo(cover_(l[1], h * 1.6)).size(h, h) }; row(gap: 0) { photo(cover_(l[2], h * 1.6)).size(h, h); photo(cover_(l[3], h * 1.6)).size(h, h) } }.size(z, z).round(r).clip().enter(.fade) }
+component pic_(e, z, r = 6) { let own = e.pic ?? e.image_url ?? ""; if e.uri == LIKED { likedPic(z, r) } else if own == "" and kind_(e.uri) == "playlist" { let l = face_(e); let u = e.uri; if l.count == 4 { four_(l, z, r) } else { cover__(l.first ?? "", z, r, sym: "playlist").onShow { want_(u) } } } else { let k = kind_(e.uri); cover__(e.pic ?? e.image_url ?? "", z, r, sym: k == "artist" ? "microphone-stage" : k == "playlist" ? "playlist" : k == "show" ? "broadcast" : "vinyl-record", who: k == "artist") } }
 /// Three bars that dance while it plays.
 component bars_(z = 14) { let h = [3 + (clock_ * 7 % 5) * 2, 3 + (clock_ * 11 % 6) * 2, 3 + (clock_ * 5 % 4) * 2.6]; row(gap: 2, align: .end) { for i, x in h { stack { gap() }.size(3, plays ? min(z, x) : 3).round(1.5).background(GREEN).id(i) } }.size(z, z) }
 
-func subOf(e) { let k = kind_(e.uri); return k == "album" ? ((e.year ?? 0) > 0 ? str(e.year) + " · " : "") + (e.sub ?? names_(e)) : k == "artist" ? t("Artist") : k == "show" ? e.publisher ?? "" : k == "playlist" ? ((e.owner_username ?? "") == "" ? t("Playlist") : t("By {}", e.owner_username == "spotify" ? "Spotify" : e.owner_username)) : "" }
+func subOf(e) { let k = kind_(e.uri); return k == "album" ? ((e.year ?? 0) > 0 ? str(e.year) + " · " : "") + (e.sub ?? names_(e)) : k == "artist" ? t("Artist") : k == "show" ? e.publisher ?? "" : k == "playlist" ? ((e.owner_username ?? "") == "" ? t("Playlist") : t("By {}", called(e.owner_username))) : "" }
 func tapOf(e) { open_(e.uri, e.name, e.pic ?? e.image_url ?? "", k_sub(e)) }
-func k_sub(e) { return e.sub ?? (kind_(e.uri) == "album" ? names_(e) : e.owner_username ?? "") }
+func k_sub(e) { return e.sub ?? (kind_(e.uri) == "album" ? names_(e) : called(e.owner_username ?? "")) }
 /// A list as it stands on a shelf: the green button comes up when the pointer is over it.
 component card_(e, w, of = "") { let id = of + e.uri; let on = over == id; let x = e; column(gap: 10, align: .start) {
     stack { pic_(e, w - 24, 6).shadow(18, 7); if on or (fromHere(e.uri) and playing_()) { go_play(46, fromHere(e.uri), { start_(x.uri, x.name) }).at(1, 1).offset(-8, -8).enter(.up).exit(.fade) } }.size(w - 24, w - 24)
@@ -58,7 +60,7 @@ func likeIt(s) { if song?.uri == s.uri { good = false }; like_(s) }
 func unlike_(s) { if song?.uri == s.uri { good = true; like_(s); return }; hint_("Taken out of your liked songs", "minus-circle"); spawn { try { post_("/library/liked", [uris: [s.uri], liked: false]); for p in trail { if p.uri == LIKED and p.list != none { p.list.removeWhere({ it.uri == s.uri }) } }; trail = trail; forget_(LIKED) } catch e { hint_(str(e), "warning.fill", true) } } }
 
 /// A song in a list. run plays it from there.
-component line_(s, n, wide, run, p = none, album = true) { let id = "s" + str(n) + s.uri; let on = song?.uri == s.uri; let near_ = over == id; let x = s; let i = n - 1; let u = p
+component line_(s, n, wide, run, p = none, album = true) { let id = "s" + str(n) + s.uri; let on = (far != none ? far.track_uri : song?.uri) == s.uri; let near_ = over == id; let x = s; let i = n - 1; let u = p
     row(gap: 14) {
         stack { if on and not near_ { bars_() } else if near_ { symbol(on and plays ? "pause.fill" : "play.fill", 14).color(WHITE) } else { text(str(n), 14).digits().color(SOFT) } }.width(26)
         if album { cover__(s.album_cover_url, 40, 4) }
@@ -77,7 +79,7 @@ component toast() { row(gap: 10) { symbol(remark.sym, 17).color(remark.bad ? #ff
 state pulled = none
 component line_far(w, tall = 4) { let long = far != none ? (far.duration ?? 0) / 1000 : long_(song); let at_ = far != none ? (far.position ?? 0) / 1000 : pos_(); let v = pulled ?? (long > 0 ? min(1, at_ / long) : 0); let on = over == "line" or pulled != none
     stack { stack { stack { gap() }.fill().background(#ffffff4d); stack { gap() }.size(max(1, w * v), tall).background(on ? GREEN : WHITE).at(0, 0.5) }.size(w, tall).round(tall / 2).clip(); if on { stack { gap() }.size(12, 12).round(6).background(WHITE).shadow(6, 2).at(0, 0.5).offset(max(0, min(w - 12, w * v - 6)), 0).enter(.pop) } }.size(w, 16)
-        .onHover { h in if h { over = "line" } else if over == "line" { over = "" } }.onTap { p in if far == none { seek_(max(0, min(1, p.x / w)) * long) } }.onDrag { d in if far == none { let x = max(0, min(1, d.x / w)); if d.end == true { pulled = none; seek_(x * long) } else { pulled = x } } } }
+        .onHover { h in if h { over = "line" } else if over == "line" { over = "" } }.onTap { p in seek_(max(0, min(1, p.x / w)) * long) }.onDrag { d in let x = max(0, min(1, d.x / w)); if d.end == true { pulled = none; seek_(x * long) } else { pulled = x } } }
 component line_loud(w) { let on = over == "loud"; let v = loud / 100
     stack { stack { stack { gap() }.fill().background(#ffffff4d); stack { gap() }.size(max(1, w * v), 4).background(on ? GREEN : WHITE).at(0, 0.5) }.size(w, 4).round(2).clip(); if on { stack { gap() }.size(12, 12).round(6).background(WHITE).at(0, 0.5).offset(max(0, min(w - 12, w * v - 6)), 0).enter(.pop) } }.size(w, 16)
         .onHover { h in if h { over = "loud" } else if over == "loud" { over = "" } }.onTap { p in loud_(max(0, min(1, p.x / w)) * 100) }.onDrag { d in loud_(max(0, min(1, d.x / w)) * 100) }.onWheel { d in loud_(max(0, min(100, loud - d.dy * 0.2))) } }
