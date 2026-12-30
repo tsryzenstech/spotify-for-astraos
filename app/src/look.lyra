@@ -1,0 +1,83 @@
+// How it looks: dark panels with round corners on black, one green. The arrangement is that of Spotify today, drawn anew.
+let GREEN = #1ed760
+let PANEL = #121212
+let LIFT = #1f1f1f
+let HIGH = #2a2a2a
+let SOFT = #b3b3b3
+let WHITE = #ffffff
+state over = ""
+state form = none
+
+component round_(sym, words_, run, z = 32, on = false) { stack { symbol(sym, z * 0.56).color(on ? GREEN : WHITE) }.size(z, z).round(z / 2).hover(#ffffff1a).press(0.84).tip(words_).onTap { run() } }
+/// The small ones of the player: green while they are on, with a dot below.
+component key_(sym, words_, on, run, z = 19) { stack { symbol(on ? sym + ".bold" : sym, z).color(on ? GREEN : SOFT); if on { stack { gap() }.size(4, 4).round(2).background(GREEN).at(0.5, 1).offset(0, -1).enter(.pop) } }.size(34, 34).round(17).hover(#ffffff14).press(0.82).tip(words_).onTap { run() } }
+component go_play(z, on, run) { stack { if loads and on { ring(none, z * 0.42) } else { symbol(on and playing_() ? "pause.fill" : "play.fill", z * 0.44).color(#000000).id(on and playing_() ? "a" : "b").enter(.pop) } }.size(z, z).round(z / 2).background(GREEN).shadow(14, 6).press(0.88).onTap { run() } }
+component pill_(name, on, run) { text(name, 13).weight(550).lines(1).color(on ? #000000 : WHITE).padding(12, 7).round(16).background(on ? WHITE : HIGH).press(0.93).onTap { run() } }
+func playing_() { return far != none ? far.paused != true : plays }
+func fromHere(u) { return u != "" and u == from_ and (song != none or far != none) }
+/// The green button of a list: plays it, or stops and goes on when it is the one that plays.
+func start_(u, name) { if fromHere(u) { toggle_() } else { play_(u, name) } }
+
+component cover__(u, z, r = 6, sym = "music-note", who = false) { stack {
+    stack { symbol(sym, z * 0.4).color(#7f7f7f) }.fill().background(HIGH)
+    if (u ?? "") != "" { photo(cover_(u, z * 1.6)).fill().id(u).enter(.fade) }
+}.size(z, z).round(who ? z / 2 : r).clip() }
+component likedPic(z, r = 6) { stack { symbol("heart.fill", z * 0.44).color(WHITE) }.size(z, z).round(r).background(gradient(#450af5, #c4efd9, kind: "slant")).clip() }
+component pic_(e, z, r = 6) { if e.uri == LIKED { likedPic(z, r) } else { let k = kind_(e.uri); cover__(e.pic ?? e.image_url ?? "", z, r, sym: k == "artist" ? "microphone-stage" : k == "playlist" ? "playlist" : k == "show" ? "broadcast" : "vinyl-record", who: k == "artist") } }
+/// Three bars that dance while it plays.
+component bars_(z = 14) { let h = [3 + (clock_ * 7 % 5) * 2, 3 + (clock_ * 11 % 6) * 2, 3 + (clock_ * 5 % 4) * 2.6]; row(gap: 2, align: .end) { for i, x in h { stack { gap() }.size(3, plays ? min(z, x) : 3).round(1.5).background(GREEN).id(i) } }.size(z, z) }
+
+func subOf(e) { let k = kind_(e.uri); return k == "album" ? ((e.year ?? 0) > 0 ? str(e.year) + " · " : "") + (e.sub ?? names_(e)) : k == "artist" ? t("Artist") : k == "show" ? e.publisher ?? "" : k == "playlist" ? ((e.owner_username ?? "") == "" ? t("Playlist") : t("By {}", e.owner_username == "spotify" ? "Spotify" : e.owner_username)) : "" }
+func tapOf(e) { open_(e.uri, e.name, e.pic ?? e.image_url ?? "", k_sub(e)) }
+func k_sub(e) { return e.sub ?? (kind_(e.uri) == "album" ? names_(e) : e.owner_username ?? "") }
+/// A list as it stands on a shelf: the green button comes up when the pointer is over it.
+component card_(e, w, of = "") { let id = of + e.uri; let on = over == id; let x = e; column(gap: 10, align: .start) {
+    stack { pic_(e, w - 24, 6).shadow(18, 7); if on or (fromHere(e.uri) and playing_()) { go_play(46, fromHere(e.uri), { start_(x.uri, x.name) }).at(1, 1).offset(-8, -8).enter(.up).exit(.fade) } }.size(w - 24, w - 24)
+    column(gap: 4, align: .start) { text((e.name), 14.5).weight(600).lines(1).color(WHITE); text((subOf(e)), 12.5).color(SOFT).lines(2) }.fillWidth()
+}.padding(12).width(w).round(8).background(on ? #ffffff12 : .clear).press(0.975).onHover { h in if h { over = id } else if over == id { over = "" } }.onTap { tapOf(x) }.context { menuOf(x) } }
+component menuOf(e) { let x = e
+    command("Play", symbol: "play") { play_(x.uri, x.name) }; if kind_(e.uri) != "artist" { command("Shuffle play", symbol: "shuffle") { play_(x.uri, x.name, mix: true) } }
+    line(); command("Copy the address", symbol: "link") { copy_(x.uri) }; command("Show in Spotify on the web", symbol: "arrow-square-out") { app.open(web_(x.uri)) }
+    if kind_(e.uri) == "playlist" and lists.any({ it.uri == x.uri }) { line(); command(e.can_edit == true ? "Delete the playlist…" : "Take out of the library…", symbol: "trash", red: true) { drop_(lists.find({ it.uri == x.uri })) } } }
+/// A row of them: as many as there is room for, the rest when it is opened.
+component shelfRow(name, l, wide, id, all = none) { if not l.empty { let n = max(2, floor((wide - 24) / 176)); let w = floor((wide - 24) / n); column(gap: 6, align: .fill) { row { text(name, 21).weight(720).color(WHITE).lines(1); gap(); if all != none { text("Show all", 13).weight(650).color(SOFT).padding(8, 5).round(8).hover().press(0.94).onTap { all() } } }.padding(12, 0); row(gap: 0, align: .start) { for e in l.take(n) { card_(e, w, id).id(id + e.uri) }; gap() } } } }
+component wall_(l, wide, id) { let n = max(2, floor((wide - 24) / 176)); let w = floor((wide - 24) / n); column(gap: 4, align: .fill) { for i, r in l.chunks(n) { row(gap: 0, align: .start) { for e in r { card_(e, w, id).id(id + e.uri) }; gap() }.id(id + str(i) + "x" + str(n)) } } }
+
+/// What can be done with a song.
+component songMenu(s, p = none, i = -1) { let x = s; let u = p; let n = i
+    command("Play next", symbol: "queue") { queue_(x) }
+    if s.uri.starts("spotify:track:") { let on = u?.uri == LIKED or song?.uri == x.uri and good; if on { command("Take out of the liked songs", symbol: "minus-circle") { unlike_(x) } } else { command("To the liked songs", symbol: "heart") { likeIt(x) } } }
+    submenu("Add to a playlist") { command("New playlist…", symbol: "plus") { form = [k: "new", s: x, name: x.name] }; line(); for l in mine_().take(30) { let y = l; command(l.name, symbol: "playlist") { addTo_(y, x) } } }
+    if u != none and u.can == true and n >= 0 { command("Take out of this playlist", symbol: "trash") { takeOut_(u, n, x) } }
+    line()
+    for k, a in (s.artist_names ?? []).take(4) { let ai = (s.artist_uris ?? [])[k]; let nm = a; if ai != none and ai != "" { command(t("To {}", a), symbol: "microphone-stage") { go_([kind: "artist", uri: ai, name: nm, pic: ""]) } } }
+    if (s.album_uri ?? "") != "" and u?.uri != s.album_uri { command("To the album", symbol: "vinyl-record") { open_(x.album_uri, x.album_name, x.album_cover_url, names_(x)) } }
+    command("Copy the address", symbol: "link") { copy_(x.uri) }
+}
+func likeIt(s) { if song?.uri == s.uri { good = false }; like_(s) }
+func unlike_(s) { if song?.uri == s.uri { good = true; like_(s); return }; hint_("Taken out of your liked songs", "minus-circle"); spawn { try { post_("/library/liked", [uris: [s.uri], liked: false]); for p in trail { if p.uri == LIKED and p.list != none { p.list.removeWhere({ it.uri == s.uri }) } }; trail = trail; forget_(LIKED) } catch e { hint_(str(e), "warning.fill", true) } } }
+
+/// A song in a list. run plays it from there.
+component line_(s, n, wide, run, p = none, album = true) { let id = "s" + str(n) + s.uri; let on = song?.uri == s.uri; let near_ = over == id; let x = s; let i = n - 1; let u = p
+    row(gap: 14) {
+        stack { if on and not near_ { bars_() } else if near_ { symbol(on and plays ? "pause.fill" : "play.fill", 14).color(WHITE) } else { text(str(n), 14).digits().color(SOFT) } }.width(26)
+        if album { cover__(s.album_cover_url, 40, 4) }
+        column(gap: 2, align: .start) { text((s.name), 14.5).weight(500).lines(1).color(on ? GREEN : WHITE); text((names_(s)), 13).color(SOFT).lines(1) }.fillWidth()
+        if album and wide > 640 { text((s.album_name ?? ""), 13).color(SOFT).lines(1).width(wide * 0.3).onTap { if (x.album_uri ?? "") != "" { open_(x.album_uri, x.album_name, x.album_cover_url, names_(x)) } } }
+        stack { if near_ { round_("plus-circle", "Add to a playlist", { form = [k: "add", s: x] }, 30).enter(.fade) } }.width(30)
+        text(clockText(floor(long_(s))), 13).digits().color(SOFT).width(46)
+    }.padding(12, 0).height(56).round(6).background(near_ ? #ffffff17 : .clear).onHover { h in if h { over = id } else if over == id { over = "" } }.press(0.99)
+        .onTap { if on { toggle_() } else { run(x) } }.context { songMenu(x, u, i) } }
+
+component wait_() { stack { ring(none, 34) }.fill() }
+component wrong_(p) { nothing("warning-circle", "This did not work", p.wrong) { button("Try again") { p.wrong = none; p.busy = false; p.got = none; trail = trail; spawn { load_(p) } } } }
+component toast() { row(gap: 10) { symbol(remark.sym, 17).color(remark.bad ? #ff9f0a : #000000); text((remark.text), 13.5).weight(600).lines(3).maxWidth(440).color(#000000) }.padding(17, 11).round(9).background(#ffffff).shadow(24, 10) }
+
+/// How far it is. While it is pulled only the line moves; the song goes there when it is let go.
+state pulled = none
+component line_far(w, tall = 4) { let long = far != none ? (far.duration ?? 0) / 1000 : long_(song); let at_ = far != none ? (far.position ?? 0) / 1000 : pos_(); let v = pulled ?? (long > 0 ? min(1, at_ / long) : 0); let on = over == "line" or pulled != none
+    stack { stack { stack { gap() }.fill().background(#ffffff4d); stack { gap() }.size(max(1, w * v), tall).background(on ? GREEN : WHITE).at(0, 0.5) }.size(w, tall).round(tall / 2).clip(); if on { stack { gap() }.size(12, 12).round(6).background(WHITE).shadow(6, 2).at(0, 0.5).offset(max(0, min(w - 12, w * v - 6)), 0).enter(.pop) } }.size(w, 16)
+        .onHover { h in if h { over = "line" } else if over == "line" { over = "" } }.onTap { p in if far == none { seek_(max(0, min(1, p.x / w)) * long) } }.onDrag { d in if far == none { let x = max(0, min(1, d.x / w)); if d.end == true { pulled = none; seek_(x * long) } else { pulled = x } } } }
+component line_loud(w) { let on = over == "loud"; let v = loud / 100
+    stack { stack { stack { gap() }.fill().background(#ffffff4d); stack { gap() }.size(max(1, w * v), 4).background(on ? GREEN : WHITE).at(0, 0.5) }.size(w, 4).round(2).clip(); if on { stack { gap() }.size(12, 12).round(6).background(WHITE).at(0, 0.5).offset(max(0, min(w - 12, w * v - 6)), 0).enter(.pop) } }.size(w, 16)
+        .onHover { h in if h { over = "loud" } else if over == "loud" { over = "" } }.onTap { p in loud_(max(0, min(1, p.x / w)) * 100) }.onDrag { d in loud_(max(0, min(1, d.x / w)) * 100) }.onWheel { d in loud_(max(0, min(100, loud - d.dy * 0.2))) } }

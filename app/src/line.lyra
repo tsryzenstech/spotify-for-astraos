@@ -1,0 +1,135 @@
+// The way to Spotify: go-librespot (bin/linux-…) beside the app, kept and asked by a small program (bin/engine.py).
+// It is a player of Spotify Connect: this computer is one more device of the account.
+var engine = none
+var asks = [:]
+var nth = 0
+var leaving = false
+var falls = []
+state broken = ""
+state phase = "start"      // start, pair, in
+state pair = none          // the address and the code to sign in with
+state user = ""
+save me_ = [rate: 320, side: true, wide: true, sort: "all"]
+
+func begin_() {
+    app.program("go-librespot"); let p = app.program("engine.py"); let g = app.program("go-librespot")
+    if p == none or g == none { broken = "This app does not run on this kind of computer"; return }
+    try { engine = process.start(["python3", p, g, str(me_.rate)], onEnd: { c in ended() }) { s in hear(s) } } catch e { broken = str(e) }
+}
+func ended() {
+    engine = none; let l = asks; asks = [:]; for k, g in l { g.open([wrong: "Spotify cannot be reached"]) }
+    if leaving { return }
+    falls = falls.filter({ it > now() - 60 }); falls.add(now())
+    if falls.count > 4 { broken = "The part that speaks with Spotify stops again and again"; return }
+    spawn { sleep(falls.count); if engine == none { begin_() } }
+}
+func hear(s) {
+    let m = try s.json(); if m == none { return }
+    if m.on != none { heard(m.on, m["is"]); return }
+    let g = asks[str(m.id)]; if g != none { asks.remove(str(m.id)); g.open(m) }
+}
+func ask_(q) {
+    if engine == none { throw t("Spotify cannot be reached") }
+    nth += 1; let k = str(nth); let g = gate(); asks[k] = g; q["id"] = nth; engine.write(json(q, line: true) + "\n")
+    let r = g.wait(); if (r.wrong ?? "") != "" { throw plain(r.wrong) }
+    return r["is"]
+}
+func get_(p, q = [:]) { return ask_(["do": "get", "p": p, "q": q]) }
+func post_(p, b = [:]) { return ask_(["do": "post", "p": p, "b": b]) }
+/// To do something without waiting for it; what goes wrong is said below.
+func do_(p, b = [:]) { spawn { try { post_(p, b) } catch e { hint_(str(e), "warning.fill", true) } } }
+let FAULTS = [["403", "Spotify does not allow that"], ["429", "Spotify asks to wait a little"], ["502", "Spotify refused this"], ["409", "It has changed in the meantime. Try again"], ["timed out", "Spotify does not answer"], ["getaddrinfo", "There is no way to the internet"], ["Connection refused", "Spotify cannot be reached"], ["not running", "Spotify cannot be reached"]]
+func plain(s) { for f in FAULTS { if s.has(f[0]) { return t(f[1]) } }; return s }
+
+// What plays
+state song = none          // uri, name, artist_names, artist_uris, album_name, album_uri, album_cover_url, duration
+state plays = false
+state loads = false
+state base_ = 0            // where it was (seconds) …
+state since = 0            // … at that moment
+state clock_ = 0
+state from_ = ""           // the list it plays from
+state fromName = ""
+state mixed = false
+state again = "no"         // no, all, one
+state loud = 70
+state good = false         // whether the song is among the liked ones
+state next_ = []
+state devs = []
+state far = none           // what plays on another device
+state shade = "3a3a3a"     // the colour of its cover
+var tints = [:]
+var pull = false
+var hushed = 0
+
+func pos_() { let p = base_ + (plays ? max(0, now() - since) : 0); return song == none ? 0 : min(p, long_(song)) }
+func long_(s) { return (s?.duration ?? 0) / 1000 }
+func active_() { return devs.find({ it.is_active == true }) }
+func away_() { let d = active_(); return d != none and d.is_self != true ? d : none }
+
+func heard(k, v) {
+    if k == "state" {
+        if v.at == "pair" { pair = v; phase = "pair" }
+        else if v.at == "in" { let new_ = phase != "in"; user = v.who; phase = "in"; pair = none; broken = ""; take_(v.status); if new_ { spawn { shelf_(true) }; spawn { devices_() } } }
+        else if v.at == "wait" and phase != "in" { phase = "start" }
+    }
+    else if k == "broken" { broken = v }
+    else if k == "again" { if phase == "in" { spawn { let s = try get_("/status"); if s != none { take_(s) } } } }
+    else if k == "metadata" { song = v; base_ = (v.position ?? 0) / 1000; since = now(); loads = false; if (v.context_uri ?? "") != "" { from_ = v.context_uri }; new_song() }
+    else if k == "will_play" { loads = true }
+    else if k == "playing" { if not plays { base_ = pos_(); since = now() }; plays = true; loads = false; far = none; live_() }
+    else if k == "paused" { base_ = pos_(); since = now(); plays = false; loads = false; live_() }
+    else if k == "not_playing" { base_ = pos_(); plays = false }
+    else if k == "stopped" { plays = false; loads = false; if away_() == none { song = none }; app.live(none) }
+    else if k == "seek" { base_ = v.position / 1000; since = now(); live_() }
+    else if k == "volume" { if now() - hushed > 1 { loud = round(v.value * 100 / max(1, v.max)) } }
+    else if k == "shuffle_context" { mixed = v.value }
+    else if k == "repeat_context" { if v.value { again = "all" } else if again == "all" { again = "no" } }
+    else if k == "repeat_track" { if v.value { again = "one" } else if again == "one" { again = "no" } }
+    else if k == "queue" { spawn { row_() } }
+    else if k == "cluster" { devs = v?.devices ?? devs; far_(v) }
+    else if k == "active" or k == "inactive" { if k == "inactive" { base_ = pos_(); plays = false; app.live(none) }; spawn { devices_() } }
+    else if k == "playback_error" { loads = false; hint_(v.unplayable == true ? t("“{}” cannot be played here", song?.name ?? "") : wrongPlay(v), "warning.fill", true) }
+}
+func wrongPlay(v) { return v.kind == "network" or v.kind == "timeout" ? t("Spotify does not answer") : v.kind == "rate_limited" ? t("Spotify asks to wait a little") : v.kind == "restricted" ? t("This is not available with your account or in your country") : t("It could not be played: {}", v.message ?? "") }
+func take_(s) {
+    if s == none { return }
+    song = s.track; plays = s.track != none and s.paused != true and s.stopped != true; loads = s.buffering == true; base_ = (s.track?.position ?? 0) / 1000; since = now()
+    from_ = s.context_uri ?? ""; fromName = s.context_name ?? ""; mixed = s.shuffle_context == true; again = s.repeat_track == true ? "one" : s.repeat_context == true ? "all" : "no"
+    loud = round((s.volume ?? 70) * 100 / max(1, s.volume_steps ?? 100)); if song != none { new_song() }
+}
+/// Another song: its colour, whether it is liked, and what the desktop shows.
+func new_song() {
+    let s = song; live_(); past_(s)
+    spawn { let c = tint_(s.album_cover_url ?? ""); if song?.uri == s.uri { shade = c; live_() } }
+    spawn { if s.uri.starts("spotify:track:") { let r = try get_("/library/liked", [uris: s.uri]); if song?.uri == s.uri { good = r?.items?.first?.liked == true } } else { good = false } }
+    spawn { row_() }
+}
+func live_() { if song == none { app.live(none); return }; app.live("music", song.name, names_(song), image: cover_(song.album_cover_url, 300), on: plays, at: pos_(), of: long_(song), onToggle: { toggle_() }, onNext: { skip_(1) }, onBack: { skip_(-1) }) }
+func row_() { let r = try get_("/player/queue"); next_ = (r?.next_tracks ?? []).filter({ it.track != none }).take(60) }
+func devices_() { let r = try get_("/connect/devices"); if r != none { devs = r.devices ?? []; far_(r) } }
+func far_(r) { let a = away_(); far = a == none ? none : r?.now_playing }
+func tint_(u) { if u == "" { return "3a3a3a" }; let c = tints[u]; if c != none { return c }; let r = try ask_(["do": "tint", "u": cover_(u, 64)]); if r == none { return "3a3a3a" }; tints[u] = r; return r }
+/// The pictures are there in three sizes: the address says which.
+func cover_(u, z) { let p = u ?? ""; let k = z <= 64 ? "ab67616d00004851" : z <= 300 ? "ab67616d00001e02" : "ab67616d0000b273"; for x in ["ab67616d00004851", "ab67616d00001e02", "ab67616d0000b273"] { if p.has(x) { return p.replace(x, k) } }; return p }
+func names_(s) { return (s?.artist_names ?? []).join(", ") }
+
+/// Plays a list, from one of its songs if that is said.
+func play_(ctx, name = "", at = "", mix = none) {
+    from_ = ctx; fromName = name; loads = true; let b = [uri: ctx]; if at != "" and at != ctx { b["skip_to_uri"] = at }
+    been_(ctx, name)
+    spawn { try { if mix != none and mix != mixed { mixed = mix; post_("/player/shuffle_context", [shuffle_context: mix]) }; post_("/player/play", b) } catch e { loads = false; hint_(str(e), "warning.fill", true) } }
+}
+func toggle_() {
+    let a = away_(); if a != none { let on = far?.paused != true; if far != none { far.paused = on; far = far }; do_("/connect/command", [device_id: a.id, endpoint: on ? "pause" : "resume"]); return }
+    if song == none { return }
+    base_ = pos_(); since = now(); plays = not plays; live_(); do_(plays ? "/player/resume" : "/player/pause")
+}
+func skip_(d) { let a = away_(); if a != none { do_("/connect/command", [device_id: a.id, endpoint: d > 0 ? "skip_next" : "skip_prev"]); return }; do_(d > 0 ? "/player/next" : "/player/prev") }
+func seek_(s) { base_ = max(0, s); since = now(); do_("/player/seek", [position: round(base_ * 1000), relative: false]) }
+func loud_(v) { loud = round(v); hushed = now(); let a = away_(); let n = loud; spawn { sleep(0.12); if loud == n { hushed = now(); if a != none { try post_("/connect/command", [device_id: a.id, endpoint: "set_volume", volume: round(n * 655.35)]) } else { try post_("/player/volume", [volume: n, relative: false]) } } } }
+func mix_() { mixed = not mixed; do_("/player/shuffle_context", [shuffle_context: mixed]) }
+func again_() { let n = again == "no" ? "all" : again == "all" ? "one" : "no"; let was = again; again = n; spawn { if was == "one" or n == "one" { try post_("/player/repeat_track", [repeat_track: n == "one"]) }; if was == "all" or n == "all" { try post_("/player/repeat_context", [repeat_context: n == "all"]) }; again = n } }
+func queue_(s) { hint_(t("“{}” comes next", s.name), "queue"); do_("/player/add_to_queue", [uri: s.uri]) }
+func like_(s) { let on = song?.uri == s.uri ? not good : true; if song?.uri == s.uri { good = on }; hint_(on ? "In your liked songs" : "Taken out of your liked songs", on ? "check-circle.fill" : "minus-circle"); spawn { try { post_("/library/liked", [uris: [s.uri], liked: on]); forget_("spotify:collection:tracks") } catch e { hint_(str(e), "warning.fill", true) } } }
+func to_(d) { let on = plays or far?.paused == false; for x in devs { x.is_active = x.id == d.id }; devs = devs; spawn { try { post_("/connect/transfer", [device_id: d.id, paused: not on]) } catch e { hint_(str(e), "warning.fill", true) }; sleep(1); devices_() } }

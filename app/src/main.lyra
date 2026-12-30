@@ -1,55 +1,209 @@
 app "Spotify (for astraOS)"
-// The site runs in Firefox, which astraOS brings along, in a window dressed like one of the system
-// (bin/web starts it, bin/dress.cfg and what is named there dresses it). This part starts it, says
-// what the app is, and ends with it.
+// A client for Spotify that is at home on astraOS. It is not made by Spotify.
+state remark = none
+state big = false          // the cover over the whole window
+save seat = 0              // (which side the panel shows: 0 what plays, 1 what comes next)
 
-save greeted = false
-state wrong = ""
-state busy = false
-var web = none
-var begun = 0
-let TRY = app.env("DRESS_TRY") ?? ""       // (another address, for tests)
+on start { begin_(); spawn { load_(here()) } }
+on quit { leaving = true; app.live(none); if engine != none { engine.end() } }
+every 0.5 { if rated == 0 { rated = me_.rate } else if phase == "in" and me_.rate != rated { rate_() }; if plays or far?.paused == false { clock_ += 1; if far != none and far.paused != true { far.position = min(far.duration ?? 0, (far.position ?? 0) + 500) } }; if remark != none and now() - remark.at > 3.2 { remark = none } }
+func hint_(s, sym = "check", bad = false) { remark = [text: t(s), at: now(), sym: sym, bad: bad] }
 
-on start { app.stay(); if greeted { begin() } else { open("hello") } }
-on reopen { if web == none and not busy { if greeted { begin() } else { open("hello") } } }
-on quit { if web != none { sleep(1.5); if web != none { web.stop() } } }
+// The library at the side
+let SORTS = [["playlists", "Playlists"], ["albums", "Albums"], ["artists", "Artists"]]
+func shelfOf(k) { let l = []; if k == "all" or k == "playlists" { l.add([uri: LIKED, name: t("Liked Songs"), sub: t("Playlist")]); l.addAll(lists) }; if k == "all" or k == "albums" { l.addAll(discs) }; if k == "all" or k == "artists" { l.addAll(people) }; return l }
+component shelfItem(e, wide) { let on = here().uri == e.uri and not big; let it_ = fromHere(e.uri); let x = e; let k = kind_(e.uri); row(gap: 12) {
+    pic_(e, 46, 5); if wide { column(gap: 3, align: .start) { text((e.name), 14.5).weight(520).lines(1).color(it_ ? GREEN : WHITE); text((k == "album" ? t("Album") + " · " + names_(e) : k == "artist" ? t("Artist") : e.sub ?? t("Playlist") + ((e.owner_username ?? "") == "" ? "" : " · " + (e.owner_username == "spotify" ? "Spotify" : e.owner_username))), 12.5).color(SOFT).lines(1) }.fillWidth(); if it_ and playing_() { symbol("speaker-high.fill", 14).color(GREEN).enter(.pop) } }
+}.padding(8, 6).round(7).background(on ? #ffffff1f : .clear).hover(#ffffff12).press(0.97).tip(wide ? "" : e.name).onTap { tapOf(x) }.onDouble { play_(x.uri, x.name) }.context { menuOf(x) } }
+component library_(w) { let wide = w > 120; let l = shelfOf(me_.sort); column(gap: 6, align: .fill) {
+    row(gap: 9) { row(gap: 9) { symbol("books", 22).color(SOFT); if wide { text("Your Library", 15).weight(680).color(WHITE).lines(1) } }.press(0.95).tip(wide ? "Smaller" : "Your Library").onTap { me_.side = not me_.side }; if wide { gap(); round_("plus", "New playlist", { form = [k: "new", name: ""] }, 32) } }.padding(wide ? 16 : 0, 0).padding(top: 12).center()
+    if wide { row(gap: 7) { if me_.sort != "all" { stack { symbol("x", 13).color(WHITE) }.size(30, 30).round(15).background(HIGH).press(0.88).onTap { me_.sort = "all" }.enter(.pop) }; for s in SORTS { let k = s[0]; if me_.sort == "all" or me_.sort == k { pill_(t(s[1]), me_.sort == k, { me_.sort = me_.sort == k ? "all" : k }).id(k).enter(.pop) } }; gap() }.padding(14, 4) }
+    scroll { column(gap: 1, align: .fill) { for e in l { shelfItem(e, wide).id("lib" + e.uri) } }.padding(8, 2).padding(bottom: 12) }.fill()
+}.width(w).fillHeight().round(10).background(PANEL).clip() }
 
-func begin() {
-    if web != none { return }
-    wrong = ""; busy = true; begun = now()
-    for f in ["dress.cfg", "policies.json", "window.css", "page.css", "DressChild.sys.mjs", "info.html", "info.js", "icon.png"] { app.program(f) }
-    let p = app.program("web")
-    if p == none { fail("This app does not run on this kind of computer"); return }
-    try { web = process.start([p, files.path("app:x").folder, app.id, app.name, app.lang, TRY != "" ? TRY : SITE], onEnd: { c in ended(c) }) { l in nothing_(l) } } catch e { fail(str(e)); return }
-    spawn { sleep(6); busy = false }
+// The top
+component top_() { stack {
+    row(gap: 4) { gap(80); round_("caret-left.bold", "Back", { back() }, 32).opacity(trail.count > 1 or big ? 1 : 0.35); round_("caret-right.bold", "Forward", { onward() }, 32).opacity(ahead.empty ? 0.35 : 1) }.at(0, 0.5)
+    row(gap: 9) {
+        stack { symbol(here().kind == "home" and not big ? "house.fill" : "house", 23).color(WHITE) }.size(46, 46).round(23).background(LIFT).hover().press(0.88).tip("Home").onTap { home_() }
+        row(gap: 11) { symbol("magnifying-glass", 21).color(SOFT); field($find, hint: "What do you want to play?", bare: true, size: 15, onChange: { v in find = v; think_(v) }, onEnter: { v in seek__(find) }).id("find").fillWidth(); if find != "" { iconButton("x", tip: "Clear") { find = ""; sugg = none; if here().kind == "find" { back() } } } }.padding(15, 0).height(46).round(23).background(LIFT).border(#ffffff14, 1).width(min(470, win.width - 440))
+    }.at(0.5, 0.5)
+    row(gap: 4) { round_("gear-six", "Settings", { go_([kind: "settings"]) }, 34); stack { text(user.slice(0, 1).upper(), 14).weight(700).color(#000000) }.size(32, 32).round(16).background(GREEN).press(0.88).tip(user).onTap { go_([kind: "settings"]) }; gap(10) }.at(1, 0.5)
+}.fillWidth().height(62).titlebar() }
+component suggest_() { column(gap: 1, align: .fill) {
+    for q in (sugg.queries ?? []).take(4) { let x = q; row(gap: 13) { symbol("magnifying-glass", 16).color(SOFT); text((q), 14).weight(550).color(WHITE).lines(1).fillWidth() }.padding(12, 9).round(6).hover(#ffffff17).onTap { seek__(x) }.id("q" + q) }
+    let hits = (sugg.artists ?? []).take(2); hits.addAll((sugg.tracks ?? []).take(4)); for e in hits { let x = e; let song_ = kind_(e.uri) == "track"; row(gap: 12) { if song_ { cover__(e.album_cover_url, 40, 4) } else { pic_(e, 40) }; column(gap: 2, align: .start) { text((e.name), 14).weight(520).color(WHITE).lines(1); text(song_ ? t("Song") + " · " + names_(e) : t("Artist"), 12.5).color(SOFT).lines(1) }.fillWidth() }.padding(9, 6).round(6).hover(#ffffff17).onTap { sugg = none; if song_ { play_(x.uri, x.name) } else { tapOf(x) } }.id("e" + e.uri) }
+}.padding(7).width(min(470, win.width - 440)).round(10).background(LIFT).border(#ffffff14, 1).shadow(34, 14).clip() }
+
+// The pages
+component homePage(w) { let tiles = [[uri: LIKED, name: t("Liked Songs"), pic: ""]]; for e in last_ { if e.uri != LIKED and tiles.count < 8 and e.name != "" { tiles.add(e) } }; for e in lists { if tiles.count < 8 and not tiles.any({ it.uri == e.uri }) { tiles.add(e) } }
+    let n = w > 900 ? 4 : w > 560 ? 2 : 1; let tw = floor((w - 48 - (n - 1) * 10) / n)
+    stack { stack { gap() }.height(330).fillWidth().background(gradient(#1f4a35, PANEL)).at(0, 0)
+        scroll { column(gap: 30, align: .fill) {
+            column(gap: 16, align: .fill) { text(hello_(), 30).weight(780).color(WHITE)
+                column(gap: 10, align: .fill) { for i, r in tiles.chunks(n) { row(gap: 10) { for e in r { let x = e; let id = "t" + e.uri; let on = over == id; row(gap: 12) { pic_(e, 62, 0); text((e.name), 14.5).weight(650).color(WHITE).lines(2).fillWidth(); if on or fromHere(e.uri) and playing_() { go_play(36, fromHere(e.uri), { start_(x.uri, x.name) }).enter(.pop).exit(.fade) } }.width(tw).height(62).padding(right: 12).round(6).background(on ? #ffffff33 : #ffffff1a).clip().press(0.97).onHover { h in if h { over = id } else if over == id { over = "" } }.onTap { tapOf(x) }.context { menuOf(x) }.id(id) }; gap() }.id("r" + str(i) + str(n)) } } }.padding(24, 0).padding(top: 24)
+            column(gap: 28, align: .fill) {
+                if last_.count > 7 { shelfRow("Played lately", last_, w, "last") }
+                shelfRow("Your playlists", lists, w, "pl", { go_([kind: "all", uri: "playlists"]) })
+                shelfRow("Your artists", people, w, "ar", { go_([kind: "all", uri: "artists"]) })
+                shelfRow("Your albums", discs, w, "al", { go_([kind: "all", uri: "albums"]) })
+                for m in more1 { shelfRow(t("More with {}", m[0]), m[1], w, "m" + m[0]) }
+            }.padding(12, 0).padding(bottom: 30)
+        } }.fill()
+    }.fill() }
+component head_(p, w, kind, sub) { let z = w > 720 ? 200 : 140; let n = p.name ?? ""; let size = n.count > 34 ? 34 : n.count > 18 ? 46 : w > 820 ? 72 : 48
+    row(gap: 24, align: .end) { stack { pic_(p, z, 8) }.shadow(40, 14).enter(.pop); column(gap: 9, align: .start) { text(kind, 13).weight(600).color(WHITE); text((n), size).weight(850).color(WHITE).lines(2).leading(1.06).tracking(-0.025); if sub != "" { text((sub), 13.5).weight(550).color(#ffffffd0).lines(1) } }.fillWidth() }.padding(24, 0).padding(top: 48, bottom: 24) }
+component deeds_(p, menu_) { let x = p; row(gap: 20) { go_play(56, fromHere(p.uri), { start_(x.uri, x.name) }); if p.kind != "artist" { key_("shuffle", "Shuffle", mixed, { if fromHere(x.uri) { mix_() } else { play_(x.uri, x.name, mix: true) } }, 26) }; if menu_ { stack { symbol("dots-three.bold", 28).color(SOFT) }.size(40, 40).round(20).hover(#ffffff14).press(0.86).menu { menuOf(lists.find({ it.uri == x.uri }) ?? x) } }; gap() }.padding(24, 16) }
+component listPage(p, w) { let k = kind_(p.uri); let album = k == "album"; let own = lists.find({ it.uri == p.uri }); let l = p.list ?? []; let long = l.total({ long_(it.track) }); let shade_ = p.uri == LIKED ? "503aa8" : p.shade ?? "3a3a3a"; let n = p.shown ?? 80; let x = p
+    let year = l.first?.track?.release_date?.slice(0, 4) ?? ""; let who = p.uri == LIKED ? "" : album ? (p.sub ?? names_(l.first?.track)) : own?.owner_username ?? p.sub ?? ""
+    let bits_ = []; if who != "" { bits_.add(who == "spotify" ? "Spotify" : who) }; if album and year != "" { bits_.add(year) }; if p.count != none { bits_.add(songs_(p.count)) }; if p.done == true and long > 0 { bits_.add(hours_(long)) }
+    scroll { stack { stack { gap() }.height(460).fillWidth().background(gradient("#" + shade_, PANEL)).id(shade_).enter(.fade).at(0, 0)
+        column(gap: 0, align: .fill) { head_(p, w, t(album ? "Album" : k == "show" ? "Podcast" : "Playlist"), bits_.join(" · ")); deeds_(p, p.uri != LIKED)
+            if (p.wrong ?? "") != "" { wrong_(p).height(240) } else if p.list == none { stack { ring(none, 34) }.height(200) } else if l.empty { nothing("music-notes", "There is nothing in it yet", "Look for a song and add it with the plus.").height(260) } else { column(gap: 0, align: .fill) {
+                row(gap: 14) { text("#", 13).color(SOFT).width(26).center(); text("Title", 13).color(SOFT).fillWidth(); if not album and w > 640 { text("Album", 13).color(SOFT).width(w * 0.3) }; gap(30); symbol("clock", 15).color(SOFT).width(46) }.padding(12, 6); divider().padding(0, 4)
+                for i, e in l.take(n) { if e.track != none { line_(e.track, i + 1, w, { s in play_(x.uri, x.name, at: s.uri) }, p: [uri: p.uri, can: own?.can_edit == true, list: p.list], album: not album).id(str(i) + e.uri) } else { row(gap: 14) { gap(26); stack { gap() }.size(40, 40).round(4).background(HIGH); stack { gap() }.size(180, 12).round(6).background(HIGH); gap() }.padding(12, 0).height(56).id(str(i) + e.uri) } }
+                if l.count > n { row { gap(); ring(none, 24).id("more" + str(n)).onShow { x.shown = n + 80; trail = trail }; gap() }.padding(14) }
+            }.padding(12, 0).padding(bottom: 34) } } } }.fill() }
+component artistPage(p, w) { let l = (p.list ?? []).filter({ it.track != none }).map({ it.track }); let x = p; let all = p.all == true
+    scroll { stack { stack { gap() }.height(460).fillWidth().background(gradient("#" + (p.shade ?? "3a3a3a"), PANEL)).id(p.shade ?? "").enter(.fade).at(0, 0)
+        column(gap: 0, align: .fill) { head_(p, w, t("Artist"), ""); deeds_(p, true)
+            column(gap: 30, align: .fill) {
+                if not l.empty { column(gap: 4, align: .fill) { text("Popular", 21).weight(720).color(WHITE).padding(12, 6); for i, s in l.take(all ? 20 : 5) { line_(s, i + 1, w, { s in play_(x.uri, x.name, at: s.uri) }).id("p" + s.uri) }; if l.count > 5 { text(all ? "Show less" : "Show more", 13).weight(650).color(SOFT).padding(12, 9).round(8).press(0.95).onTap { x.all = not all; trail = trail } } } } else if (p.wrong ?? "") != "" { wrong_(p).height(200) } else if p.done != true { stack { ring(none, 34) }.height(160) }
+                shelfRow("Albums", p.discs ?? [], w - 24, "d", { go_([kind: "all", uri: "of", name: x.name, list: x.discs]) })
+                shelfRow(t("With {}", p.name), p.about ?? [], w - 24, "w")
+            }.padding(12, 0).padding(bottom: 34) } } }.fill() }
+component allPage(p, w) { let l = p.uri == "playlists" ? lists : p.uri == "artists" ? people : p.uri == "albums" ? discs : p.list ?? []; scroll { column(gap: 14, align: .fill) { text(p.uri == "playlists" ? t("Your playlists") : p.uri == "artists" ? t("Your artists") : p.uri == "albums" ? t("Your albums") : p.name ?? "", 28).weight(780).color(WHITE).padding(24, 0).padding(top: 24); wall_(l, w, "all").padding(12, 0) }.padding(bottom: 30) }.fill() }
+component findPage(p, w) { let g = p.got; let x = p; column(gap: 0, align: .fill) {
+    scroll(across: true) { row(gap: 8) { for h in HOWS { let k = h[0]; pill_(t(h[1]), p.how == k, { x.how = k; x.got = none; x.busy = false; trail = trail; spawn { load_(x) } }).id(k) } }.padding(24, 16) }.height(64)
+    stack { if (p.wrong ?? "") != "" { wrong_(p) } else if g == none { wait_() } else if g.values().all({ it.empty }) { nothing("magnifying-glass", t("Nothing was found for “{}”", p.q), "Look at how it is written, or use fewer words.") } else { scroll { column(gap: 28, align: .fill) {
+        if p.how == "all" {
+            let a = g.artists.first; let s = g.tracks.first; let best = a != none and a.name.like(p.q) or s == none ? a : s; let half = w > 760
+            if best != none and half { row(gap: 18, align: .start) { best_(best).width(w * 0.36); some_(g.tracks).fillWidth() }.padding(12, 0) } else { some_(g.tracks) }
+            shelfRow("Artists", g.artists, w - 24, "a"); shelfRow("Albums", g.albums, w - 24, "b"); shelfRow("Playlists", g.playlists, w - 24, "c"); shelfRow("Podcasts", g.shows, w - 24, "d")
+        } else if p.how == "tracks" or p.how == "episodes" { column(gap: 0, align: .fill) { for i, q in g[p.how] { line_(q, i + 1, w, { s in play_(s.uri, s.name) }).id(q.uri) } }.padding(12, 0) } else { wall_(g[p.how], w - 24, "f") }
+        if p.how != "all" and g[p.how].count < (p.total ?? 0) { row { gap(); ring(none, 24).id("more" + str(g[p.how].count)).onShow { spawn { more_(x) } }; gap() } }
+    }.padding(12, 2).padding(bottom: 30) }.fill() } }.fill() }.fill() }
+component some_(l) { column(gap: 4, align: .fill) { text("Songs", 21).weight(720).color(WHITE).padding(12, 4); for i, q in l.take(4) { line_(q, i + 1, 500, { s in play_(s.uri, s.name) }).id(q.uri) } } }
+component best_(e) { let song_ = kind_(e.uri) == "track"; let x = e; let on = over == "best"; column(gap: 10, align: .fill) { text("Best result", 21).weight(720).color(WHITE).padding(4, 4); stack { column(gap: 16, align: .start) { if song_ { cover__(e.album_cover_url, 96, 6) } else { pic_(e, 96) }; text((e.name), 28).weight(780).color(WHITE).lines(1); text(song_ ? t("Song") + " · " + names_(e) : t("Artist"), 13.5).color(SOFT).lines(1) }.padding(20).fillWidth(); if on { go_play(48, fromHere(e.uri), { start_(x.uri, x.name) }).at(1, 1).offset(-18, -18).enter(.up).exit(.fade) } }.fillWidth().round(8).background(on ? HIGH : #1c1c1c).press(0.985).onHover { h in if h { over = "best" } else if over == "best" { over = "" } }.onTap { if song_ { if x.album_uri != "" { open_(x.album_uri, x.album_name, x.album_cover_url, names_(x)) } } else { tapOf(x) } } } }
+
+// Beside: what plays, and what comes next
+component nextRow(q) { let s = q.track; let x = q; let on = over == "n" + (q.uid ?? "") + q.uri; row(gap: 11) { stack { cover__(s.album_cover_url, 44, 5); if on { stack { symbol("play.fill", 15).color(WHITE) }.size(44, 44).round(5).background(#00000090) } }.size(44, 44); column(gap: 2, align: .start) { text((s.name), 14).weight(500).color(WHITE).lines(1); text((names_(s)), 12.5).color(SOFT).lines(1) }.fillWidth() }.padding(8, 5).round(6).background(on ? #ffffff14 : .clear).press(0.98).onHover { h in let id = "n" + (x.uid ?? "") + x.uri; if h { over = id } else if over == id { over = "" } }.onTap { do_("/player/next", [uri: x.uri]) }.context { songMenu(s) } }
+component beside_() { let s = song; let mine = next_.filter({ it.provider == "queue" }); let rest = next_.filter({ it.provider != "queue" }); let w = 316
+    column(gap: 0, align: .fill) { row(gap: 6) { text((seat == 1 ? t("What comes next") : fromName != "" ? fromName : t("Now playing")), 14.5).weight(680).color(WHITE).lines(1).fillWidth(); round_("queue", "What comes next", { seat = 1 - seat }, 32, seat == 1); round_("x", "Close", { me_.wide = false }, 32) }.padding(16, 12)
+        scroll { if seat == 1 { column(gap: 2, align: .fill) { nextRow([uri: s.uri, uid: "now", track: s]); if not mine.empty { text("Chosen by you", 13).weight(680).color(SOFT).padding(8, 9); for i, q in mine { nextRow(q).id("q" + str(i) + q.uri) } }; if not rest.empty { text(rest.first.provider == "autoplay" ? t("More of the kind") : fromName != "" ? t("Next from: {}", fromName) : t("Next"), 13).weight(680).color(SOFT).lines(1).padding(8, 9); for i, q in rest { nextRow(q).id("r" + str(i) + q.uri) } } }.padding(8, 0).padding(bottom: 14) } else { column(gap: 16, align: .fill) {
+            stack { cover__(s.album_cover_url, w - 32, 9) }.id(s.album_cover_url).enter(.pop).press(0.98).onTap { big = true }
+            row(gap: 10) { column(gap: 4, align: .start) { text((s.name), 22).weight(780).color(WHITE).lines(2); text((names_(s)), 14.5).color(SOFT).lines(2).onTap { artistOf(song) } }.fillWidth(); heart_(s, 24) }
+            if not next_.empty { column(gap: 4, align: .fill) { row { text("Next", 14).weight(680).color(WHITE); gap(); text("Show all", 12.5).weight(620).color(SOFT).press(0.94).onTap { seat = 1 } }.padding(8, 4); for i, q in next_.take(3) { nextRow(q).id("x" + str(i) + q.uri) } }.padding(6, 8).round(9).background(LIFT) }
+            column(gap: 8, align: .fill) { text("About this song", 14).weight(680).color(WHITE); for r in [["Album", s.album_name ?? ""], ["Year", (s.release_date ?? "").slice(0, 4)], ["Sound", sound_(s)]] { if r[1] != "" { row(gap: 12) { text(r[0], 12.5).color(SOFT); gap(); text((r[1]), 12.5).color(WHITE).lines(1) } } } }.padding(14, 13).round(9).background(LIFT)
+        }.padding(16, 0).padding(bottom: 16) } }.fill()
+    }.width(w).fillHeight().round(10).background(gradient("#" + shade, PANEL, PANEL)).clip() }
+func sound_(s) { let c = s.codec ?? ""; if c == "" or c == "unknown" { return "" }; return c == "vorbis" ? "Ogg Vorbis" + ((s.bitrate ?? 0) > 0 ? " " + str(s.bitrate) + " kbps" : "") : c.upper() + ((s.bit_depth ?? 0) > 0 ? " " + str(s.bit_depth) + " bit" : "") + ((s.bitrate ?? 0) > 0 ? " " + str(s.bitrate) + " kbps" : "") }
+func artistOf(s) { let u = s?.artist_uris?.first; if u != none { go_([kind: "artist", uri: u, name: s.artist_names.first, pic: ""]) } }
+component heart_(s, z = 20) { if s != none and s.uri.starts("spotify:track:") { stack { symbol(good ? "check-circle.fill" : "plus-circle", z).color(good ? GREEN : SOFT) }.id(good ? "y" : "n").enter(.pop).size(z + 14, z + 14).round(z).press(0.8).tip(good ? "In your liked songs" : "To the liked songs").onTap { like_(song) } } }
+
+// The bar below
+let KINDS = [computer: "desktop", smartphone: "device-mobile", tablet: "device-tablet", speaker: "speaker-hifi", tv: "television", avr: "speaker-hifi", stb: "television", audio_dongle: "speaker-hifi", game_console: "game-controller", cast_audio: "screencast", cast_video: "screencast", automobile: "car"]
+component devicesMenu() { command("This computer", symbol: "desktop", on: away_() == none) { let d = devs.find({ it.is_self == true }); if d != none and away_() != none { to_(d) } }; for d in devs.filter({ it.is_self != true and it.is_offline != true }) { let x = d; command((d.name), symbol: KINDS[(d.type ?? "").lower()] ?? "speaker-hifi", on: d.is_active == true, disabled: d.can_transfer == false) { to_(x) } } }
+component keys_(z = 1) { row(gap: 12 * z) { key_("shuffle", "Shuffle", mixed, { mix_() }, 19 * z); stack { symbol("skip-back.fill", 20 * z).color(SOFT) }.size(34 * z, 34 * z).press(0.82).tip("Back").onTap { skip_(-1) }; stack { if loads { ring(none, 18 * z) } else { symbol(playing_() ? "pause.fill" : "play.fill", 17 * z).color(#000000).id(playing_() ? "a" : "b").enter(.pop) } }.size(36 * z, 36 * z).round(18 * z).background(WHITE).press(0.86).tip(playing_() ? "Pause" : "Play").onTap { toggle_() }; stack { symbol("skip-forward.fill", 20 * z).color(SOFT) }.size(34 * z, 34 * z).press(0.82).tip("Next").onTap { skip_(1) }; key_(again == "one" ? "repeat-once" : "repeat", again == "one" ? "Repeat the song" : "Repeat", again != "no", { again_() }, 19 * z) } }
+component times_(w) { let long = far != none ? (far.duration ?? 0) / 1000 : long_(song); let v = clock_; row(gap: 9) { text(clockText(floor(pulled != none ? pulled * long : far != none ? (far.position ?? 0) / 1000 : pos_())), 12).digits().color(SOFT).width(40); line_far(w); text(clockText(floor(long)), 12).digits().color(SOFT).width(40) } }
+component bar_() { let a = away_(); let side = max(200, win.width * 0.27); let mid = max(200, min(620, win.width - side * 2 - 40)); let s = song; let f = far
+    column(gap: 0, align: .fill) { row(gap: 0) {
+        row(gap: 13) { if f != none { stack { symbol(KINDS[(a?.type ?? "").lower()] ?? "speaker-hifi", 24).color(GREEN) }.size(54, 54).round(6).background(HIGH); column(gap: 3, align: .start) { text((f.track_name ?? ""), 14).weight(600).color(WHITE).lines(1); text((f.artist_name ?? ""), 12.5).color(SOFT).lines(1) }.width(side - 90) }
+            else if s != none { stack { cover__(s.album_cover_url, 54, 6) }.id(s.album_cover_url).enter(.pop).press(0.92).tip("Large").onTap { big = not big }; column(gap: 3, align: .start) { text((s.name), 14).weight(600).color(WHITE).lines(1).onTap { let x = song; if (x.album_uri ?? "") != "" { open_(x.album_uri, x.album_name, x.album_cover_url, names_(x)) } }; text((names_(s)), 12.5).color(SOFT).lines(1).onTap { artistOf(song) } }.maxWidth(side - 122); heart_(s) }; gap() }.width(side)
+        gap(); column(gap: 5, align: .center) { keys_(); times_(mid - 100) }.width(mid).opacity(s == none and f == none ? 0.45 : 1); gap()
+        row(gap: 3) { gap(); if s != none { key_("sidebar-simple", "Now playing", me_.wide and win.width >= 1000, { me_.wide = not me_.wide }) }; if side > 250 { key_("queue", "What comes next", me_.wide and seat == 1, { if me_.wide and seat == 1 { me_.wide = false } else { seat = 1; me_.wide = true } }) }; stack { symbol("devices", 20).color(a != none ? GREEN : SOFT) }.size(34, 34).round(17).hover(#ffffff14).press(0.84).tip("Play on another device").menu { devicesMenu() }; stack { symbol(loud == 0 ? "speaker-x" : loud < 45 ? "speaker-low" : "speaker-high", 19).color(SOFT) }.size(34, 34).press(0.84).onTap { if loud > 0 { quiet = loud; loud_(0) } else { loud_(quiet) } }; line_loud(min(96, side - 190)); gap(8) }.width(side)
+    }.padding(12, 0).height(74)
+        if a != none { row(gap: 8) { gap(); symbol("speaker-high.fill", 13).color(#000000); text((t("Plays on {}", a.name)), 12.5).weight(650).color(#000000); gap(10); text("Play here", 12.5).weight(750).color(#000000).padding(9, 2).round(9).background(#0000001f).press(0.93).onTap { let d = devs.find({ it.is_self == true }); if d != none { to_(d) } }; gap(6) }.height(25).round(6).background(GREEN).padding(right: 6).enter(.up).exit(.fade) } }.background(#000000) }
+var quiet = 60
+
+/// The cover over the whole window.
+component bigPage() { let s = song; let w = win.width; let z = min(w * 0.5, win.height - 330); let n = next_.first
+    stack { stack { gap() }.fill().background(gradient("#" + shade, #000000)).id(shade).enter(.fade)
+        column(gap: 26, align: .center) { gap(); stack { cover__(s.album_cover_url, z, 12) }.shadow(60, 24).id(s.album_cover_url).enter(.pop); column(gap: 6, align: .center) { text((s.name), 34).weight(820).color(WHITE).lines(1); text((names_(s)), 18).color(#ffffffc0).lines(1).onTap { big = false; artistOf(song) } }.maxWidth(w - 120)
+            column(gap: 12, align: .center) { times_(min(620, w - 260)); keys_(1.3) }; gap() }.fill()
+        if n != none and w > 900 { row(gap: 11) { cover__(n.track.album_cover_url, 42, 5); column(gap: 2, align: .start) { text("Next", 11.5).color(#ffffffa0); text((n.track.name), 13.5).weight(600).color(WHITE).lines(1) }.maxWidth(200) }.padding(9).padding(right: 16).round(10).background(#00000045).press(0.96).onTap { skip_(1) }.at(1, 1).offset(-22, -22).id(n.uri).enter(.pop) }
+        round_("x", "Close", { big = false }, 38).background(#00000045).at(1, 0).offset(-20, 16)
+        row(gap: 8) { heart_(s, 24) }.at(0, 1).offset(26, -26)
+    }.fill() }
+
+// Signing in, which happens on Spotify's own page
+let DOOR = ["Open the camera of your phone and point it at the code, or go to spotify.com/pair", "Sign in there with your account, as always", "Type the letters, if it asks for them, and allow it"]
+component doorPage() { stack { stack { gap() }.fill().background(gradient(#0f3d23, #000000, kind: "slant")); row(gap: 70) { gap()
+    column(gap: 18, align: .start) { appIcon(76).round(18).enter(.pop); text("Spotify", 38).weight(820).color(WHITE); text("for astraOS", 14).color(SOFT).offset(0, -14); for i, d in DOOR { row(gap: 14, align: .start) { stack { text(str(i + 1), 13).weight(720).color(#000000) }.size(26, 26).round(13).background(GREEN); text(d, 14).color(WHITE).leading(1.35).fillWidth() } }; text("Spotify plays in other apps only with Premium. Your password stays between you and Spotify.", 12.5).color(SOFT).leading(1.35); text("Unofficial app. Not affiliated with Spotify AB.", 12).color(#8a8a8a); text("App Info", 13).weight(600).color(GREEN).press(0.95).onTap { open("info") } }.width(330)
+    column(gap: 20, align: .center) { if broken != "" { nothing("warning-circle", "This did not work", t(broken)) { button("Try again") { broken = ""; falls = []; if engine == none { begin_() } else { spawn { try ask_(["do": "out"]) } } } }.size(290, 330) } else if pair == none { stack { ring(none, 40) }.size(280, 330) } else { stack { qr(pair.url, 226) }.size(270, 270).round(24).background(#ffffff).shadow(40, 16).id(pair.code).enter(.pop); row(gap: 8) { for i, c in pair.code.letters() { stack { text((c), 21).weight(750).mono().color(WHITE) }.size(36, 44).round(9).background(#ffffff1c).id(i).enter(.pop).delay(i * 0.05) } }; row(gap: 10) { button("Open in the browser", symbol: "arrow-square-out") { app.open(pair.url) }; button("Copy the code", symbol: "copy") { clip.set(pair.code); hint_("Copied", "check") } } } }.width(330)
+gap() } }.fill() }
+
+let RATES = [[id: 320, name: "Very high (320 kbps)"], [id: 160, name: "High (160 kbps)"], [id: 96, name: "Normal (96 kbps)"]]
+component settingsPage() { scroll { column(gap: 18, align: .fill) { text("Settings", 28).weight(780)
+    group("Account") { setting(user, sub: "Signed in at Spotify. This computer is one of the devices of your account.", symbol: "user-circle") { button("Sign out…") { if confirm("Sign out?", "This computer forgets your account. What you liked stays with Spotify.", yes: "Sign out") { out_() } } } }
+    group("Sound") { setting("Quality", sub: "The best that is asked for. What plays begins anew when it is changed.") { picker(RATES, $me_.rate) } }
+    group("On this computer") { setting("What was played lately", sub: "For the first page. It is kept on this computer only.") { button("Forget") { last_ = []; often = [:]; more1 = []; hint_("Forgotten", "check") } } }
+    infoBody()
+}.padding(24, 24).padding(bottom: 30).maxWidth(720) }.fill() }
+var rated = 0
+func rate_() { let n = me_.rate; rated = n; spawn { phase = "start"; song = none; plays = false; app.live(none); try ask_(["do": "rate", "n": n]) } }
+func out_() { phase = "start"; song = none; plays = false; far = none; next_ = []; devs = []; lists = []; discs = []; people = []; shelfAt = 0; last_ = []; often = [:]; more1 = []; app.live(none); trail = [[kind: "home"]]; big = false; spawn { try { ask_(["do": "out"]) } catch e { hint_(str(e), "warning.fill", true) } } }
+
+let WHAT = [
+    ["Not affiliated", "This is not an official app. Spotify AB neither made, approves nor supports it. “Spotify” and its logo are trademarks of Spotify AB and only say which service the app shows."],
+    ["How it plays", "Spotify offers no interface open to everybody with which an app on Linux may play its music by itself. This app does it with go-librespot, a free player of Spotify Connect that was made by reading along, not by Spotify. The terms of use of Spotify do not provide for that: whoever uses the app decides that for themselves."],
+    ["Premium", "Spotify plays in other apps only with a Premium account. This app gets around neither that nor the advertising, and it saves no music: what it keeps for a while is locked and useless without your account."],
+    ["Your account", "You sign in on Spotify's own page; the app never sees your password. What it gets is kept in a folder that only you can read. You can take the permission back at spotify.com/account, under “Apps”."],
+    ["What it cannot do", "Lyrics, following artists, saving albums and changing pictures of playlists. That works in Spotify's own apps, and shows here."],
+    ["Made with", "go-librespot by devgianlu and contributors (GPL 3), and Python."],
+    ["Free software", "GNU GPL 3 or later. The icon belongs to Spotify AB."]]
+component fact(name, words_) { column(gap: 3, align: .start) { text(name, 12.5).weight(600); text(words_, 12.5).color(.text2) }.fillWidth() }
+component infoBody() { column(gap: 14, align: .fill) {
+    row(gap: 14) { appIcon(60).round(14).enter(.pop); column(gap: 2, align: .start) { text("Spotify (for astraOS)", 16).weight(650); small(t("Version {}", app.version)); small(t("An unofficial app, not affiliated with {}.", "Spotify AB")) } }
+    column(gap: 13, align: .start) { for f in WHAT { fact(t(f[0]), t(f[1])) } }.padding(18, 16).round(14).background(.field).fillWidth()
+    for l in [["Source of this app", "https://github.com/tsryzenstech/spotify-for-astraos"], ["Spotify", "https://open.spotify.com"], ["Terms of Spotify", "https://www.spotify.com/legal/end-user-agreement/"], ["go-librespot", "https://github.com/devgianlu/go-librespot"]] { row(gap: 9) { symbol("arrow-square-out", 16).color(.text2); text(l[0], 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { app.open(l[1]) } }
+} }
+window info "App Info", width: 500, height: 660, minWidth: 380 { scroll { infoBody().padding(22).padding(top: 48) }.fill() }
+
+component sheets_() { let f = form
+    if f.k == "new" { sheet(close: { form = none }, width: 380) { heading("New playlist"); field($f.name, hint: "Its name", onEnter: { make_(f.name, f.s) }).focus().id("name"); row(gap: 9) { gap(); button("Cancel", style: .plain) { form = none }; button("Create", style: .main, disabled: f.name.trim() == "") { make_(f.name, f.s) } } } }
+    else if f.k == "add" { sheet(close: { form = none }, width: 400) { heading("Add to a playlist"); row(gap: 12) { cover__(f.s.album_cover_url, 46, 5); column(gap: 2, align: .start) { text((f.s.name), 14).weight(600).lines(1); text((names_(f.s)), 12.5).color(.text2).lines(1) }.fillWidth() }
+        scroll { column(gap: 1, align: .fill) { row(gap: 12) { stack { symbol("plus", 18) }.size(42, 42).round(6).background(.field); text("New playlist…", 14).weight(550).fillWidth() }.padding(8, 5).round(8).hover().press(0.98).onTap { form = [k: "new", s: f.s, name: f.s.name] }; row(gap: 12) { likedPic(42); text("Liked Songs", 14).weight(550).fillWidth() }.padding(8, 5).round(8).hover().press(0.98).onTap { let x = f.s; form = none; likeIt(x) }; for l in mine_() { let y = l; row(gap: 12) { pic_(l, 42); column(gap: 2, align: .start) { text((l.name), 14).weight(550).lines(1); text(songs_(l.length), 12).color(.text2) }.fillWidth() }.padding(8, 5).round(8).hover().press(0.98).onTap { addTo_(y, f.s) }.id(l.uri) } } }.height(330) } }
 }
-func nothing_(l) { }
-func ended(c) {
-    web = none; busy = false
-    if c == 0 or now() - begun > 20 { app.quit() }
-    else { fail(c == 40 ? "Firefox, which this app needs, is not on this computer" : "The window could not be opened") }
+
+window main "Spotify (for astraOS)", width: 1280, height: 820, minWidth: 780, minHeight: 540 {
+    let p = here(); let k = p.kind; let side = me_.side and win.width > 940 ? 300 : 76; let panel = me_.wide and song != none and far == none and win.width >= 1000; let w = win.width - side - 24 - (panel ? 324 : 0)
+    stack { stack { gap() }.fill().background(#000000)
+        if phase != "in" { doorPage(); row { gap() }.fillWidth().height(50).titlebar().at(0, 0) } else {
+            column(gap: 0, align: .fill) {
+                if big and song != none { stack { bigPage(); row { gap() }.width(win.width - 80).height(50).titlebar().at(0, 0) }.fill() } else { top_()
+                    row(gap: 8, align: .fill) { library_(side)
+                        stack { if broken != "" { nothing("warning-circle", "This did not work", t(broken)) } else if k == "home" { homePage(w) } else if k == "find" { findPage(p, w) } else if k == "list" { listPage(p, w) } else if k == "artist" { artistPage(p, w) } else if k == "all" { allPage(p, w) } else { settingsPage() } }.id(k + (p.uri ?? "") + (p.q ?? "")).enter(.fade).fill().round(10).background(PANEL).clip()
+                        if panel { beside_().enter(.right).exit(.fade) }
+                    }.fill().padding(8, 0)
+                    bar_() }
+            }.fill()
+            if sugg != none and not big { stack { gap() }.fill().background(#00000001).onTap { sugg = none }; suggest_().at(0.5, 0).offset(28, 60).enter(.down).exit(.fade) }
+        }
+        if form != none { sheets_() }
+        if remark != none { toast().at(0.5, 1).offset(0, big ? -16 : -96).enter(.pop).exit(.fade) }
+    }.fill().dark().key("space") { toggle_() }.key("escape") { if form != none { form = none } else if sugg != none { sugg = none } else { big = false } }.key("/") { win.focus("find") }
 }
-func fail(s) { wrong = s; busy = false; open("hello") }
-
-component fact(name, words) { column(gap: 3, align: .start) { text(name, 12.5).weight(600); text(words, 12.5).color(.text2) }.fillWidth() }
-
-window hello "Spotify (for astraOS)", width: 460, height: 520, fixed: true {
-    column(gap: 0, align: .center) {
-        gap(26); appIcon(104).round(24).enter(.pop); gap(16); text("Spotify (for astraOS)", 21).weight(650).enter(.up)
-        gap(6); text(t("An unofficial app, not affiliated with {}.", COMPANY), 12).color(.text2).enter(.up); gap(20)
-        column(gap: 13, align: .start) { for f in FACTS { fact(t(f[0]), t(f[1])) } }.padding(18, 16).round(14).background(.field).fillWidth().enter(.up)
-        gap(); if wrong != "" { text(t(wrong), 12.5).color(.red).enter(.pop); gap(8) }
-        row(gap: 10) { button("App Info") { open("info") }; button(busy ? "Opening…" : "Open", style: .main, disabled: busy) { greeted = true; begin(); sleep(3); if web != none { win.close() } } }
-        gap(22)
-    }.fill().padding(28, 0)
+menu "Playback" { let on = song != none or far != none
+    command("Play or Pause", symbol: "play", keys: "cmd+p", disabled: not on) { toggle_() }
+    command("Next", symbol: "skip-forward", keys: "cmd+right", disabled: not on) { skip_(1) }
+    command("Back", symbol: "skip-back", keys: "cmd+left", disabled: not on) { skip_(-1) }
+    line()
+    command("Shuffle", symbol: "shuffle", keys: "cmd+s", on: mixed) { mix_() }
+    command(again == "one" ? "Repeat the song" : "Repeat", symbol: "repeat", keys: "cmd+r", on: again != "no") { again_() }
+    line()
+    command("Louder", symbol: "speaker-high", keys: "cmd+up") { loud_(min(100, loud + 8)) }
+    command("Quieter", symbol: "speaker-low", keys: "cmd+down") { loud_(max(0, loud - 8)) }
+    line()
+    command("Large", symbol: "corners-out", keys: "cmd+shift+f", disabled: song == none) { big = not big }
 }
-
-window info "App Info", width: 460, height: 520, minWidth: 380 {
-    scroll { column(gap: 14, align: .fill) {
-        row(gap: 14) { appIcon(60).round(14).enter(.pop); column(gap: 2) { text("Spotify (for astraOS)", 16).weight(650); small(t("Version {}", app.version)) } }
-        column(gap: 13, align: .start) { for f in ABOUT { fact(t(f[0]), t(f[1], COMPANY)) } }.padding(18, 16).round(14).background(.field).fillWidth()
-        for l in LINKS { row(gap: 9) { symbol("arrow-square-out", 16).color(.text2); text(l[0], 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { app.open(l[1]) } }
-    }.padding(22) }.fill()
+menu "Go" {
+    command("Back", symbol: "caret-left", keys: "cmd+[") { back() }
+    command("Forward", symbol: "caret-right", keys: "cmd+]") { onward() }
+    command("Search", symbol: "magnifying-glass", keys: "cmd+f") { win.focus("find") }
+    line()
+    command("Home", symbol: "house", keys: "cmd+1") { home_() }
+    command("Liked Songs", symbol: "heart", keys: "cmd+2") { liked_() }
+    command("New playlist…", symbol: "plus", keys: "cmd+n", disabled: phase != "in") { form = [k: "new", name: ""] }
+    line(); command("App Info", symbol: "info") { open("info") }
 }
-
-menu "File" { command("App Info", symbol: "info") { open("info") } }

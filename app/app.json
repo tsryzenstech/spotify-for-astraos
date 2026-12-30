@@ -1,9 +1,9 @@
 {
   "id": "spotify-for-astraos",
   "name": "Spotify (for astraOS)",
-  "version": "1.0",
+  "version": "2.0",
   "author": "ryzen's tech!",
-  "about": "Spotify on astraOS: the official web player in a window of its own, with Bubble Motion. Unofficial app, not affiliated with Spotify AB. Runs in Firefox by Mozilla.",
+  "about": "Spotify on astraOS, drawn anew with Bubble Motion: your library, playlists, search, queue and devices. Needs Premium. Unofficial app, not affiliated with Spotify AB. Made with go-librespot.",
   "icon": "icon.png",
   "category": "media",
   "words": [
@@ -12,7 +12,11 @@
     "musica",
     "podcast",
     "songs",
-    "playlist"
+    "playlist",
+    "radio",
+    "musik",
+    "música",
+    "musique"
   ],
   "allow": [
     "programs",

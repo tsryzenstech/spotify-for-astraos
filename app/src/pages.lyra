@@ -1,0 +1,104 @@
+// Where one can go, and what is there. All of it comes from the account of the person; nothing goes elsewhere.
+let LIKED = "spotify:collection:tracks"
+state trail = [[kind: "home"]]
+state ahead = []           // the pages one came back from
+state find = ""
+state sugg = none
+state lists = []           // the playlists of the person
+state discs = []
+state people = []
+state shelfAt = 0
+save last_ = []            // the lists played lately: uri, name, pic, sub
+save often = [:]           // how often an artist was heard here: name -> [n, uri]
+state more1 = []           // shelves of the first page made from that
+let HOWS = [["all", "All"], ["tracks", "Songs"], ["artists", "Artists"], ["albums", "Albums"], ["playlists", "Playlists"], ["shows", "Podcasts"], ["episodes", "Episodes"]]
+
+func here() { return trail.last ?? [kind: "home"] }
+func go_(p) { sugg = none; big = false; let h = here(); if h.kind == p.kind and p.kind != "find" and h.uri == p.uri { return }; trail.add(p); ahead = []; if trail.count > 40 { trail.removeAt(1) }; if p.kind != "find" { find = "" }; spawn { load_(p) } }
+func home_() { sugg = none; big = false; find = ""; trail = [[kind: "home"]]; ahead = []; spawn { load_(here()) } }
+func back() { if big { big = false; return }; if trail.count > 1 { ahead.add(trail.pop()); find = here().kind == "find" ? here().q : ""; sugg = none } }
+func onward() { if not ahead.empty { let p = ahead.pop(); trail.add(p); find = p.kind == "find" ? p.q : ""; spawn { load_(p) } } }
+func kind_(u) { return (u ?? "").split(":")[1] ?? "" }
+/// To whatever an address of Spotify means.
+func open_(u, name = "", pic = "", sub = "") { let k = kind_(u); if k == "track" or k == "episode" { play_(u, name) } else if k == "artist" { go_([kind: "artist", uri: u, name: name, pic: pic]) } else { go_([kind: "list", uri: u, name: name, pic: pic, sub: sub]) } }
+func liked_() { go_([kind: "list", uri: LIKED, name: t("Liked Songs"), pic: "", sub: ""]) }
+
+/// Several things at once, and on when all of them are through. (Not with a gate for each: up to astraOS 27.1.2 a
+/// gate that is opened before somebody waits at it forgets what it was given.)
+func each_(l, f) { let w = [n: 0]; for e in l { let x = e; spawn { try f(x); w.n += 1 } }; while w.n < l.count { sleep(0.03) } }
+/// What the person has kept.
+func shelf_(force = false) {
+    if not force and now() - shelfAt < 60 { return }; shelfAt = now()
+    each_([{ let x = get_("/library/playlists", [limit: 500]); lists = x?.items ?? [] }, { let x = get_("/library/albums", [limit: 500]); discs = x?.items ?? [] }, { let x = get_("/library/artists", [limit: 500]); people = x?.items ?? [] }], { f in f() })
+    if here().kind == "home" { load_(here()) }
+}
+func mine_() { return lists.filter({ it.can_edit == true }) }
+func been_(u, name) {
+    let k = kind_(u); if k == "track" or k == "episode" or u == "" { return }
+    let l = lists.find({ it.uri == u }); let d = discs.find({ it.uri == u }); let p = people.find({ it.uri == u }); let h = here().uri == u ? here() : none
+    let e = [uri: u, name: name != "" ? name : (l ?? d ?? p ?? h)?.name ?? "", pic: (l ?? d ?? p)?.image_url ?? h?.pic ?? "", sub: d != none ? names_(d) : ""]
+    let l_ = [e]; l_.addAll(last_.filter({ it.uri != u })); last_ = l_.take(24)
+}
+func past_(s) { let n = s.artist_names?.first ?? ""; let u = s.artist_uris?.first ?? ""; if n == "" or u == "" { return }; let o = often[n] ?? [0, u]; o[0] = o[0] + 1; o[1] = u; often[n] = o; if often.count > 300 { for k, v in often { if v[0] <= 1 and often.count > 200 { often.remove(k) } } }; often = often }
+
+func load_(p) { try {
+    if p.kind == "home" {
+        if p.at != none and now() - p.at < 1800 { return }; p.at = now()
+        let l = []; for k, v in often { l.add([k, v[0]]) }; let w = l.sortBy({ 0 - it[1] }).take(3).map({ it[0] }); for a in people { if w.count < 3 and not w.any({ it == a.name }) { w.add(a.name) } }
+        let out = []; for n in w { let r = try get_("/search/playlists", [q: n, limit: 12]); let x = (r?.items ?? []).filter({ it != none }); if x.count > 2 { out.add([n, x]); more1 = out.copy() } }
+    }
+    else if p.kind == "find" { find_(p) }
+    else if p.kind == "list" { spawn { if (p.pic ?? "") != "" { p.shade = tint_(p.pic); trail = trail } }; if p.name == "" or p.name == none { spawn { let a = try ask_(["do": "about", "u": p.uri]); if a != none { p.name = a.name; p.pic = a.pic; p.shade = tint_(a.pic); trail = trail } } }; tracks_(p) }
+    else if p.kind == "artist" { artist_(p) }
+} catch e { p.wrong = str(e); trail = trail } }
+
+/// The songs of a list: they come little by little, the names after the addresses.
+func tracks_(p) {
+    if p.list != none and p.done == true and now() - (p.at ?? 0) < 280 { return }
+    if p.busy == true { return }; p.busy = true; p.wrong = none; let n = 0; let wait_ = 0.3
+    try { while n < 60 {
+        let r = get_("/context/tracks", [uri: p.uri]); n += 1
+        if r != none and r.ready == true { p.list = r.tracks ?? []; p.count = r.length; let first_ = p.list.first?.track; if p.kind == "list" and (p.pic ?? "") == "" and kind_(p.uri) == "album" and first_ != none { p.pic = first_.album_cover_url; p.shade = tint_(p.pic) }; trail = trail; if r.cached >= r.length { p.done = true; break } }
+        if not trail.any({ it.uri == p.uri }) { break }
+        sleep(wait_); wait_ = min(3, wait_ * 1.25)
+    } } catch e { if p.list == none { p.wrong = str(e) } }
+    p.at = now(); p.busy = false; trail = trail
+}
+func forget_(u) { for p in trail { if p.uri == u { p.done = false; p.at = 0 } }; let h = here(); if h.uri == u { spawn { sleep(0.4); tracks_(h) } } }
+func artist_(p) {
+    spawn { if (p.pic ?? "") == "" { p.pic = people.find({ it.uri == p.uri })?.image_url ?? ""; if p.pic == "" { let r = try get_("/search/artists", [q: p.name, limit: 5]); p.pic = (r?.items ?? []).find({ it.uri == p.uri })?.image_url ?? ""; if p.pic == "" { p.pic = (try ask_(["do": "about", "u": p.uri]))?.pic ?? "" } } }; p.shade = tint_(p.pic); trail = trail }
+    spawn { if p.discs == none { let r = try get_("/search/albums", [q: p.name, limit: 50]); let s = [:]; p.discs = (r?.items ?? []).filter({ a in let k = a.name.lower(); let ok = (a.artist_names ?? []).any({ it.like(p.name) }) and s[k] == none; s[k] = true; ok }).sortBy({ 0 - (it.year ?? 0) }); trail = trail } }
+    spawn { if p.about == none { let r = try get_("/search/playlists", [q: p.name, limit: 12]); p.about = r?.items ?? []; trail = trail } }
+    tracks_(p)
+}
+
+// Looking for something
+func find_(p) {
+    if p.got != none { return }; let q = p.q; p.busy = true
+    if p.how != "all" { let r = get_("/search/" + p.how, [q: q, limit: 50]); p.got = [:]; p.got[p.how] = r?.items ?? []; p.total = r?.total ?? 0; p.busy = false; trail = trail; return }
+    let o = [:]; each_(["tracks", "artists", "albums", "playlists", "shows"], { k in let r = try get_("/search/" + k, [q: q, limit: k == "tracks" ? 8 : 14]); o[k] = r?.items ?? [] })
+    if o.values().all({ it.empty }) { let e = none; try { get_("/search/tracks", [q: q, limit: 1]) } catch x { e = str(x) }; if e != none { p.wrong = e } }
+    p.got = o; p.busy = false; trail = trail
+}
+func more_(p) { if p.busy == true { return }; p.busy = true; let l = p.got[p.how]; let r = try get_("/search/" + p.how, [q: p.q, limit: 50, offset: l.count]); let n = (r?.items ?? []).filter({ x in not l.any({ it.uri == x.uri }) }); l.addAll(n); if n.empty { p.total = l.count }; p.busy = false; trail = trail }
+/// An address of Spotify that was put where one searches.
+func paste_(s) { if s.starts("spotify:") and s.split(":").count >= 3 { return s }; if not s.has("open.spotify.com/") { return "" }; let l = s.after("open.spotify.com/").before("?").split("/").filter({ it != "" and not it.starts("intl-") }); return l.count >= 2 ? "spotify:" + l[0] + ":" + l[1] : "" }
+func seek__(q) {
+    let s = q.trim(); sugg = none; if s == "" { return }; let u = paste_(s)
+    if u != "" { find = ""; if kind_(u) == "artist" { spawn { let a = try ask_(["do": "about", "u": u]); open_(u, a?.name ?? "", a?.pic ?? "") } } else { open_(u) }; return }
+    let h = here(); find = s; if h.kind == "find" { trail.pop() }; go_([kind: "find", q: s, how: h.kind == "find" ? h.how : "all"])
+}
+func think_(v) { let q = v.trim(); if q.count < 2 or paste_(q) != "" { sugg = none; return }; spawn { sleep(0.28); if find.trim() != q { return }; let r = try get_("/search/suggestions", [q: q, limit: 10]); if find.trim() == q and r != none and here().q != q { sugg = r } } }
+
+// Playlists
+func addTo_(l, s) { form = none; spawn { try { let h = try get_("/library/playlists/contains", [playlist_uri: l.uri, uris: s.uri]); if h != none and (h.items ?? []).any({ it.contained == true }) and not confirm(t("Add it once more?"), t("“{}” is in “{}” already.", s.name, l.name), yes: "Add") { return }; post_("/library/playlists/add_tracks", [playlist_uri: l.uri, uris: [s.uri]]); hint_(t("Added to “{}”", l.name), "check-circle.fill"); forget_(l.uri) } catch e { hint_(str(e), "warning.fill", true) } } }
+func make_(name, s = none) { form = none; let n = name.trim(); if n == "" { return }; spawn { try { let r = post_("/library/playlists/create", [name: n]); if s != none { post_("/library/playlists/add_tracks", [playlist_uri: r.uri, uris: [s.uri]]) }; hint_(t("“{}” is in your library", n), "playlist"); shelf_(true); if s == none { go_([kind: "list", uri: r.uri, name: n, pic: "", sub: ""]) } } catch e { hint_(str(e), "warning.fill", true) } } }
+func takeOut_(p, i, s) { spawn { try { post_("/library/playlists/remove_track", [playlist_uri: p.uri, uri: s.uri, position: i]); if p.list[i]?.uri == s.uri { p.list.removeAt(i); p.count = p.list.count; trail = trail }; hint_("Taken out of the playlist", "minus-circle"); forget_(p.uri) } catch e { hint_(str(e), "warning.fill", true) } } }
+func drop_(l) { if not confirm(t(l.can_edit == true ? "Delete “{}”?" : "Take “{}” out of your library?", l.name), l.can_edit == true ? "It goes from all of your devices." : "You can add it again later in Spotify.", yes: l.can_edit == true ? "Delete" : "Take out", red: true) { return }; spawn { try { post_("/library/playlists/remove", [playlist_uri: l.uri]); lists.removeWhere({ it.uri == l.uri }); last_.removeWhere({ it.uri == l.uri }); if here().uri == l.uri { home_() } } catch e { hint_(str(e), "warning.fill", true) } } }
+func web_(u) { let l = u.split(":"); return u == LIKED ? "https://open.spotify.com/collection/tracks" : "https://open.spotify.com/" + (l[1] ?? "") + "/" + (l[2] ?? "") }
+func copy_(u) { clip.set(web_(u)); hint_("The address is copied", "link") }
+
+// How things are said
+func hours_(s) { let h = floor(s / 3600); let m = floor(s % 3600 / 60); return h > 0 ? t("{} h {} min", h, m) : t("{} min", max(1, m)) }
+func songs_(n) { return n == 1 ? t("1 song") : t("{} songs", n) }
+func hello_() { let h = date(now()).hour; return h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening" }
