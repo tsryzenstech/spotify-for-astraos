@@ -2,3 +2,4 @@
 build/
 *.apkg
 *.key
+__pycache__/

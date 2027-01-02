@@ -1,0 +1,1 @@
+{ "name": "spotify-engine", "version": "1", "dependencies": ["libvorbis", "libflac", "mpg123"] }

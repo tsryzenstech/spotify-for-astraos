@@ -1,0 +1,67 @@
+name: engine
+on:
+  push:
+    paths: ["engine/phone/**", ".github/workflows/engine.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: engine
+  cancel-in-progress: true
+# The engine for phones with astraOS: go-librespot with the sound of Android and the helper in one program. (The one for
+# computers is taken as its makers publish it: engine/fetch.py.)
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 engine/phone/prepare.py src
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.25.x"
+          cache-dependency-path: src/go.sum
+      - run: echo "NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> $GITHUB_ENV
+      - uses: actions/cache@v5
+        with:
+          path: libs
+          key: libs-${{ hashFiles('engine/phone/vcpkg.json') }}-1
+      - name: The libraries in C
+        run: |
+          if [ ! -f libs/done ]; then
+            for t in arm64-android x64-linux; do
+              ANDROID_NDK_HOME=$NDK "$VCPKG_INSTALLATION_ROOT/vcpkg" install --x-manifest-root=engine/phone --x-install-root=$PWD/libs --triplet $t > v.log 2>&1 || { tail -40 v.log; exit 1; }
+              cp -R libs/$t libs/keep-$t
+            done; touch libs/done
+          fi
+          ls libs libs/keep-arm64-android/lib/pkgconfig
+      - name: It does what it should, and comes up on a computer
+        working-directory: src
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/libs/keep-x64-linux/lib/pkgconfig
+        run: |
+          sudo apt-get install -y -q --no-install-recommends libasound2-dev > /dev/null
+          export PKG_CONFIG_PATH=$PKG_CONFIG_PATH:/usr/lib/x86_64-linux-gnu/pkgconfig
+          go vet ./cmd/daemon ./daemon ./output
+          go test ./cmd/daemon ./output
+          go build -o /tmp/engine ./cmd/daemon
+          mkdir /tmp/h; (sleep 25) | timeout 30 /tmp/engine /tmp/h/e /tmp/h/c "astraOS try" 320 > /tmp/said || true
+          python3 - <<'P'
+          import json
+          l=[json.loads(x) for x in open('/tmp/said')]; s=[(x.get('on'),(x.get('is') or {}).get('at') if isinstance(x.get('is'),dict) else x.get('is')) for x in l]; print(s)
+          assert ('state','pair') in s, 'no code to sign in with'
+          P
+      - name: For the phone
+        working-directory: src
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/libs/keep-arm64-android/lib/pkgconfig
+        run: |
+          B="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"; mkdir -p ../out
+          CC="$B/aarch64-linux-android29-clang" CGO_ENABLED=1 GOOS=android GOARCH=arm64 CGO_LDFLAGS="-lm" go build -trimpath -ldflags "-s -w -X github.com/devgianlu/go-librespot.version=0.10.8 -extldflags=-Wl,-z,max-page-size=16384" -o ../out/spotify-engine ./cmd/daemon
+          "$B/llvm-readelf" -hld ../out/spotify-engine | grep -E "Type:|NEEDED|LOAD" | head; ls -l ../out
+      - name: Licences
+        run: python3 engine/phone/licences.py src libs/keep-arm64-android out/LICENCES.txt && grep -c '^========' out/LICENCES.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phone-aarch64
+          path: out/
