@@ -20,7 +20,7 @@ func begin_() {
 func pair_() { if pair == none { hint_("One moment…", "clock"); return }; pairing = true; let u = pair.url; openPage(u.has("code=") ? u : "https://www.spotify.com/pair?code=" + pair.code, t("Sign in")) }
 func signed_() { }
 func hush_() { }
-func theirs_(seen) { run_ = seen ? "seen" : "unseen"; if seen { form = none; openPage(ACCOUNT.home, t("Spotify’s player")) } else { if frame != none { closePage() }; pageAsk([do: "close", id: "theirs"]); pageAsk([do: "new", id: "theirs", url: ACCOUNT.home, wide: true, behind: true]) } }
+func theirs_(seen) { run_ = seen ? "seen" : "unseen"; if seen { form = none; openPage(ACCOUNT.home, t("Spotify’s player")) } else { if frame != none { closePage() }; pageAsk([do: "close", id: "theirs"]); pageAsk([do: "new", id: "theirs", url: ACCOUNT.home, wide: true, behind: true, sound: true]) } }
 func untheirs_() { pageAsk([do: "close", id: "theirs"]) }
 
 /// What a page says beyond its songs.
