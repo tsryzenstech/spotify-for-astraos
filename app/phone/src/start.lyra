@@ -1,0 +1,48 @@
+// What is the phone's own: how the engine is started (go-librespot and its helper in one program, engine/phone), what it asks
+// beyond the songs, and Spotify's own player as an unseen page of this app.
+let ACCOUNT = [name: "Spotify", site: "open.spotify.com", home: "https://open.spotify.com/", login: "https://accounts.spotify.com/login", out: ["accounts.spotify.com"], wide: true]
+save front = none          // the first page as it was last
+state chip = ""
+state held = [:]           // what is in the library: address -> yes or no
+state lyrics = none        // the words of the song: [uri, got]
+state fresh = none         // what is new
+var pairing = false
+var holds = false          // whether this app is the one that is heard
+var waits = false
+var sleepAt = 0
+
+func begin_() {
+    let y = app.env("SPOTIFY_TRY") ?? ""; let p = y != "" ? y : try app.program("spotify-engine"); if p == none { broken = "This app does not run on this kind of computer"; return }
+    let c = y != "" ? ["python3", p] : [p, files.path("app:engine"), files.path("app:songs"), t("Phone") + " (astraOS)", str(me_.rate)]
+    try { engine = process.start(c, onEnd: { c in ended() }) { s in hear(s) } } catch e { broken = str(e) }
+}
+/// One signs in on Spotify's own page, where the code stands already; the engine notices that by itself.
+func pair_() { if pair == none { hint_("One moment…", "clock"); return }; pairing = true; let u = pair.url; openPage(u.has("code=") ? u : "https://www.spotify.com/pair?code=" + pair.code, t("Sign in")) }
+func signed_() { }
+func hush_() { }
+func theirs_(seen) { run_ = seen ? "seen" : "unseen"; if seen { form = none; openPage(ACCOUNT.home, t("Spotify’s player")) } else { if frame != none { closePage() }; pageAsk([do: "close", id: "theirs"]); pageAsk([do: "new", id: "theirs", url: ACCOUNT.home, wide: true, behind: true]) } }
+func untheirs_() { pageAsk([do: "close", id: "theirs"]) }
+
+/// What a page says beyond its songs.
+func also_(p) {
+    if phase != "in" { return }; let k = kind_(p.uri ?? "")
+    if p.kind == "home" { let c = chip; if p.seen == c and now() - (p.seenAt ?? 0) < 600 { return }; p.seen = c; p.seenAt = now(); let r = try ask_(["do": "first", "facet": c]); if r != none and chip == c and not (r.quick.empty and r.shelves.empty) { front = r } }
+    else if p.kind == "artist" { spawn { kept_([p.uri]) }; let r = try ask_(["do": "artist", "u": p.uri]); if r != none { p.info = r; if (p.name ?? "") == "" { p.name = r.name }; if (p.pic ?? "") == "" { p.pic = r.pic; p.shade = tint_(r.pic) }; trail = trail } }
+    else if p.kind == "list" and p.uri != LIKED and k in ["album", "playlist"] { if k == "album" { spawn { kept_([p.uri]) } }; let r = try ask_(["do": k, "u": p.uri]); if r != none { p.info = r; if (p.name ?? "") == "" { p.name = r.name }; if (p.pic ?? "") == "" and (r.pic ?? "") != "" { p.pic = r.pic; p.shade = tint_(r.pic) }; trail = trail } }
+    else if p.kind == "list" and k == "show" { kept_([p.uri]) }
+}
+func kept_(l) { let r = try ask_(["do": "kept", "uris": l]); if r != none { for u, y in r { held[u] = y }; held = held } }
+func isKept(e) { let k = kind_(e.uri); return held[e.uri] ?? (k == "album" ? discs.any({ it.uri == e.uri }) : k == "artist" ? people.any({ it.uri == e.uri }) : k == "playlist" ? lists.any({ it.uri == e.uri }) : false) }
+func keep_(e) { let on = not isKept(e); held[e.uri] = on; held = held; let k = kind_(e.uri); try board.ask("buzz", "light")
+    hint_(k == "artist" ? (on ? "You follow this artist" : "You no longer follow this artist") : on ? "In your library" : "Taken out of your library", on ? "check-circle.fill" : "minus-circle")
+    spawn { try { ask_(["do": "keep", "uris": [e.uri], "on": on]); sleep(0.5); shelf_(true) } catch x { held[e.uri] = not on; held = held; hint_(str(x), "warning.fill", true) } } }
+func words_() { let u = song?.uri ?? ""; if u == "" or lyrics?.uri == u { return }; lyrics = [uri: u, got: none, busy: true]; let r = try ask_(["do": "words", "u": u]); if song?.uri == u { lyrics = [uri: u, got: r, busy: false] } }
+func news_() { if fresh == none { let r = try ask_(["do": "news"]); fresh = r ?? [] } }
+/// Calls and other players are heard alone.
+func sound_(k) { if k == "off" { if plays { waits = true; toggle_() } } else if k == "on" { if waits and not plays { toggle_() }; waits = false } else if k == "stop" { waits = false; holds = false; if plays { toggle_() } } }
+func tick_() {
+    if plays and song != none and not holds { holds = true; try board.ask("sound", true) } else if not plays and holds and not waits and now() - since > 60 { holds = false; try board.ask("sound", false) }
+    if phase == "in" and pairing { pairing = false; if frame != none { closePage(); hint_("You are signed in", "check-circle.fill") } }
+    if plays and song != none and lyrics?.uri != song.uri { spawn { words_() } }
+    if sleepAt > 0 and now() > sleepAt { sleepAt = 0; if plays { toggle_() }; hint_("Good night", "moon.fill") }
+}

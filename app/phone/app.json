@@ -1,0 +1,9 @@
+{
+  "version": "3.0",
+  "tint": "#1ed760",
+  "asks": "late",
+  "links": ["open.spotify.com", "spotify.link"],
+  "accounts": ["spotify.com"],
+  "allow": ["programs", "network"],
+  "about": "Spotify on your phone with astraOS, drawn anew with Bubble Motion: the first page, search, your library, albums, artists, playlists, the large player with the words of songs, queue and devices. Needs Premium. Unofficial app, not affiliated with Spotify AB. Made with go-librespot."
+}

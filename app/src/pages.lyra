@@ -41,7 +41,7 @@ func been_(u, name) {
 }
 func past_(s) { let n = s.artist_names?.first ?? ""; let u = s.artist_uris?.first ?? ""; if n == "" or u == "" { return }; let o = often[n] ?? [0, u]; o[0] = o[0] + 1; o[1] = u; often[n] = o; if often.count > 300 { for k, v in often { if v[0] <= 1 and often.count > 200 { often.remove(k) } } }; often = often }
 
-func load_(p) { try {
+func load_(p) { spawn { also_(p) }; try {
     if p.kind == "home" {
         if p.at != none and now() - p.at < 1800 { return }; p.at = now()
         let l = []; for k, v in often { l.add([k, v[0]]) }; let w = l.sortBy({ 0 - it[1] }).take(3).map({ it[0] }); for a in people { if w.count < 3 and not w.any({ it == a.name }) { w.add(a.name) } }
@@ -83,6 +83,12 @@ func find_(p) {
 func more_(p) { if p.busy == true { return }; p.busy = true; let l = p.got[p.how]; let r = try get_("/search/" + p.how, [q: p.q, limit: 50, offset: l.count]); let n = (r?.items ?? []).filter({ x in not l.any({ it.uri == x.uri }) }); l.addAll(n); if n.empty { p.total = l.count }; p.busy = false; trail = trail }
 /// An address of Spotify that was put where one searches.
 func paste_(s) { if s.starts("spotify:") and s.split(":").count >= 3 { return s }; if not s.has("open.spotify.com/") { return "" }; let l = s.after("open.spotify.com/").before("?").split("/").filter({ it != "" and not it.starts("intl-") }); return l.count >= 2 ? "spotify:" + l[0] + ":" + l[1] : "" }
+/// A link that somebody sent, opened in another app: a song plays at once, everything else opens.
+func link_(l) { spawn {
+    let s = str(l); if s.has("spotify.link/") or s.has("spotify.app.link") { let r = try http.get(s); let u = r?.url ?? ""; let x = r?.text ?? ""; s = u.has("open.spotify.com/") ? u : x.has("open.spotify.com/") ? "https://open.spotify.com/" + x.after("open.spotify.com/").slice(0, 120).before("\"").before("&") : s }
+    let u = paste_(s); if u == "" { return }; let n = 0; while phase != "in" and n < 600 { sleep(0.5); n += 1 }; if phase != "in" { return }
+    let k = kind_(u); if k == "track" or k == "episode" { let a = try ask_(["do": "about", "u": u]); play_(u, a?.name ?? ""); big = true } else { seek__(u) }
+} }
 func seek__(q) {
     let s = q.trim(); sugg = none; if s == "" { return }; let u = paste_(s)
     if u != "" { find = ""; if kind_(u) == "artist" { spawn { let a = try ask_(["do": "about", "u": u]); open_(u, a?.name ?? "", a?.pic ?? "") } } else { open_(u) }; return }

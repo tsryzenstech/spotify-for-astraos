@@ -19,6 +19,24 @@ Spotify on [astraOS](https://github.com/tnuproject/astraos), drawn anew in Lyra,
 - **Playlists**: make them, fill them, take songs out, delete them.
 - English, Italian, German, Spanish, French and Portuguese.
 
+## On a phone with astraOS
+
+`app/phone` is laid over `app` for phones. It is arranged like Spotify on a phone: the first page with its shelves, search with
+"Browse all", your library (as a list or in a grid), albums, artists, playlists, a small player above the bar and the large one
+with the words of the song, the artist, the queue and the devices, a menu for every song and list, and a sleep timer. What plays
+stands on the lock screen and goes on while the app is not in front; a call or another player is heard alone.
+
+- `engine/phone` is go-librespot with a small helper in one program for Android (made by `.github/workflows/engine.yml`). It speaks
+  the same lines as `app/bin/engine.py` does on a computer. The first page, the page of an artist and the words of songs are
+  asked from Spotify the way its own web player does.
+- One signs in with a code on Spotify's own page, inside the app. The app does not see the password.
+- If Spotify refuses the keys of songs to other players, its own web player can play instead, unseen in the app.
+
+## Links
+
+An address of `open.spotify.com` or `spotify.link` that is opened in another app of astraOS comes here: a song plays, everything
+else opens as its page.
+
 ## What one has to know
 
 - **Premium is needed.** Spotify plays in other apps only with a Premium account. The app gets around neither that

@@ -1,0 +1,13 @@
+// What is the computer's own: how the engine is started, and how Spotify's own player is (app/phone/src/start.lyra is the phone's).
+func begin_() {
+    for f in ["dress.cfg", "policies.json", "window.css", "page.css", "DressChild.sys.mjs", "info.html", "info.js", "icon.png", "web"] { app.program(f) }
+    app.program("go-librespot"); let p = app.program("engine.py"); let g = app.program("go-librespot")
+    if p == none or g == none { broken = "This app does not run on this kind of computer"; return }
+    // (up to astraOS 27.1.2 "Now playing" writes over the first three functions that an app has given away: these are for it)
+    if not spared { spared = true; for i in 0..2 { try process.start(["true"], onEnd: { c in none }) { s in none } } }
+    try { engine = process.start(["python3", p, g, str(me_.rate)], onEnd: { c in ended() }) { s in hear(s) } } catch e { broken = str(e) }
+}
+func theirs_(seen) { run_ = seen ? "seen" : "unseen"; ask_(["do": "theirs", "on": true, "seen": seen, "folder": files.path("app:x").folder, "name": app.name, "lang": app.lang]) }
+func untheirs_() { try ask_(["do": "theirs", "on": false]) }
+/// What a page says beyond its songs: only the phone asks for that.
+func also_(p) { }

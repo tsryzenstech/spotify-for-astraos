@@ -5,6 +5,7 @@ state big = false          // the cover over the whole window
 save seat = 0              // (which side the panel shows: 0 what plays, 1 what comes next)
 
 on start { begin_(); spawn { load_(here()) } }
+on open(l) { for f in l { let s = str(f); if s.starts("http") or s.starts("spotify:") { link_(s) } } }
 on quit { leaving = true; app.live(none); if engine != none { engine.end() } }
 every 0.5 { if rated == 0 { rated = me_.rate } else if phase == "in" and me_.rate != rated { rate_() }; if plays or far?.paused == false { clock_ += 1; if far != none and far.paused != true { far.position = min(far.duration ?? 0, (far.position ?? 0) + 500) } }; if remark != none and now() - remark.at > 3.2 { remark = none } }
 func hint_(s, sym = "check", bad = false) { remark = [text: t(s), at: now(), sym: sym, bad: bad] }

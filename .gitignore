@@ -3,3 +3,4 @@ build/
 *.apkg
 *.key
 __pycache__/
+app/phone/bin/
