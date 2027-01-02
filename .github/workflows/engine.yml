@@ -40,7 +40,7 @@ jobs:
         env:
           PKG_CONFIG_PATH: ${{ github.workspace }}/libs/keep-x64-linux/lib/pkgconfig
         run: |
-          sudo apt-get install -y -q --no-install-recommends libasound2-dev > /dev/null
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q --no-install-recommends libasound2-dev > /dev/null
           export PKG_CONFIG_PATH=$PKG_CONFIG_PATH:/usr/lib/x86_64-linux-gnu/pkgconfig
           go vet ./cmd/daemon ./daemon ./output
           go test ./cmd/daemon ./output
